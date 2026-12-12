@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="es" class="dark">
+<head>
+  <title>{{.ServerName}} — Consola de Logs en Vivo</title>
+  {{template "tz-head" .}}
+</head>
+<body>
+  {{template "tz-bg" .}}
+  {{template "tz-header" .}}
+
+  <main class="tz-main">
+    <div class="tz-container">
+      <!-- Themezer Sub-bar -->
+      <div class="tz-subbar">
+        <div class="tz-breadcrumb" aria-label="Ruta actual">
+          <a href="/friends">
+            <svg class="tz-icon" viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="4"/><line x1="6" y1="12" x2="10" y2="12"/><line x1="8" y1="10" x2="8" y2="14"/></svg>
+            Switch
+          </a>
+          <span aria-hidden="true">&rsaquo;</span>
+          <span class="tz-breadcrumb-current">
+            <svg class="tz-icon" viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+            Consola de Logs
+          </span>
+        </div>
+
+        <nav class="tz-tabs" aria-label="Secciones del portal">
+          <a class="tz-tab" href="/friends">
+            <svg class="tz-icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>
+            <span>Explorar</span>
+          </a>
+          <a class="tz-tab is-active" href="/logs">
+            <svg class="tz-icon" viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+            <span>Logs en Vivo</span>
+          </a>
+          <a class="tz-tab" href="/certs/ca.crt">
+            <svg class="tz-icon" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+            <span>Certificado CA</span>
+          </a>
+        </nav>
+      </div>
+
+      <!-- Hero Header -->
+      <section class="tz-hero-band" style="margin-bottom:18px">
+        <div>
+          <h1 class="tz-hero-title">Consola de logs <span class="tz-script-accent">en vivo.</span></h1>
+          <p class="tz-hero-sub">Flujo forense en tiempo real de <code>logs/server.log</code> (HTTP :80, TLS/SNI :443, Auth, BAAS, NEX y NNCS).</p>
+        </div>
+        <div id="log-sse-pill" class="tz-sse-pill">
+          <span class="tz-live-dot" aria-hidden="true"></span>
+          <span id="log-sse-status">Conectando stream...</span>
+        </div>
+      </section>
+
+      <!-- Controls Bar -->
+      <div class="tz-logs-controls">
+        <div class="tz-logs-filters">
+          <div class="tz-joined" id="log-level-filters" role="group" aria-label="Filtrar nivel de log">
+            <button type="button" class="tz-btn tz-btn-sm tz-btn-soft-primary" data-level="ALL">Todos</button>
+            <button type="button" class="tz-btn tz-btn-sm tz-btn-frosted" data-level="INFO">INFO</button>
+            <button type="button" class="tz-btn tz-btn-sm tz-btn-frosted" data-level="WARN">WARN</button>
+            <button type="button" class="tz-btn tz-btn-sm tz-btn-frosted" data-level="ERROR">ERROR</button>
+          </div>
+          <div class="tz-input-wrap" style="min-width:220px">
+            <svg class="tz-icon tz-input-ic" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            <input id="log-search" class="tz-input" style="height:34px;font-size:.82rem" type="search" placeholder="Filtrar módulo o mensaje..." autocomplete="off">
+          </div>
+        </div>
+
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          <button id="btn-autoscroll" type="button" class="tz-btn tz-btn-sm tz-btn-soft-primary" aria-pressed="true">Auto-scroll: ON</button>
+          <button id="btn-clear" type="button" class="tz-btn tz-btn-sm tz-btn-frosted">Limpiar vista</button>
+        </div>
+      </div>
+
+      <!-- Frosted Log Terminal -->
+      <section class="tz-log-console" aria-label="Salida de logs del servidor">
+        <div class="tz-log-console-bar">
+          <span>{{.ServerName}} · <strong>/api/logs/stream</strong></span>
+          <span><strong id="log-count">0</strong> eventos</span>
+        </div>
+        <div id="log" class="tz-log-stream" role="log" aria-live="polite"></div>
+      </section>
+    </div>
+  </main>
+
+  {{template "tz-footer" .}}
+
+  <script>
+  (function () {
+    const box = document.getElementById('log');
+    const countEl = document.getElementById('log-count');
+    const pill = document.getElementById('log-sse-pill');
+    const statusEl = document.getElementById('log-sse-status');
+    const searchInput = document.getElementById('log-search');
+    const navSearch = document.getElementById('tz-nav-search-input');
+    const autoBtn = document.getElementById('btn-autoscroll');
+    const clearBtn = document.getElementById('btn-clear');
+    const lvlBtns = document.querySelectorAll('#log-level-filters button');
+
+    let levelFilter = 'ALL';
+    let queryFilter = '';
+    let autoScroll = true;
+    const entries = [];
+
+    function matches(d) {
+      const lvl = (d.level || '').trim().toUpperCase();
+      if (levelFilter !== 'ALL' && lvl !== levelFilter) return false;
+      if (queryFilter) {
+        const hay = ((d.module || '') + ' ' + (d.message || '') + ' ' + lvl).toLowerCase();
+        if (!hay.includes(queryFilter)) return false;
+      }
+      return true;
+    }
+
+    function createRow(d) {
+      const lvl = (d.level || 'INFO').trim().toUpperCase();
+      const row = document.createElement('div');
+      row.className = 'tz-log-line ' + lvl;
+
+      const t = document.createElement('span');
+      t.className = 'tz-log-time';
+      t.textContent = d.time || '';
+
+      const l = document.createElement('span');
+      l.className = 'tz-log-lvl';
+      l.textContent = lvl;
+
+      const m = document.createElement('span');
+      m.className = 'tz-log-mod';
+      m.textContent = '[' + (d.module || 'SYS') + ']';
+
+      const msg = document.createElement('span');
+      msg.className = 'tz-log-msg';
+      msg.textContent = d.message || '';
+
+      row.append(t, l, m, msg);
+      return row;
+    }
+
+    function rerender() {
+      const frag = document.createDocumentFragment();
+      let shown = 0;
+      for (const d of entries) {
+        if (matches(d)) {
+          frag.appendChild(createRow(d));
+          shown++;
+        }
+      }
+      box.innerHTML = '';
+      box.appendChild(frag);
+      if (countEl) countEl.textContent = String(shown);
+      if (autoScroll) box.scrollTop = box.scrollHeight;
+    }
+
+    function onQuery(val, src) {
+      queryFilter = val.trim().toLowerCase();
+      if (searchInput && src !== searchInput) searchInput.value = val;
+      if (navSearch && src !== navSearch) navSearch.value = val;
+      rerender();
+    }
+    if (searchInput) searchInput.addEventListener('input', e => onQuery(e.target.value, searchInput));
+    if (navSearch) navSearch.addEventListener('input', e => onQuery(e.target.value, navSearch));
+
+    lvlBtns.forEach(btn => {
+      btn.addEventListener('click', () => {
+        lvlBtns.forEach(b => {
+          b.classList.remove('tz-btn-soft-primary');
+          b.classList.add('tz-btn-frosted');
+        });
+        btn.classList.remove('tz-btn-frosted');
+        btn.classList.add('tz-btn-soft-primary');
+        levelFilter = btn.getAttribute('data-level') || 'ALL';
+        rerender();
+      });
+    });
+
+    if (autoBtn) {
+      autoBtn.addEventListener('click', () => {
+        autoScroll = !autoScroll;
+        autoBtn.textContent = autoScroll ? 'Auto-scroll: ON' : 'Auto-scroll: OFF';
+        autoBtn.setAttribute('aria-pressed', autoScroll ? 'true' : 'false');
+        autoBtn.classList.toggle('tz-btn-soft-primary', autoScroll);
+        autoBtn.classList.toggle('tz-btn-frosted', !autoScroll);
+        if (autoScroll) box.scrollTop = box.scrollHeight;
+      });
+    }
+
+    if (clearBtn) {
+      clearBtn.addEventListener('click', () => {
+        entries.length = 0;
+        box.innerHTML = '';
+        if (countEl) countEl.textContent = '0';
+      });
+    }
+
+    const es = new EventSource('/api/logs/stream');
+    es.onopen = () => {
+      if (statusEl) statusEl.textContent = 'En vivo (SSE conectado)';
+      if (pill) { pill.classList.add('is-live'); pill.classList.remove('is-warn'); }
+    };
+    es.onerror = () => {
+      if (statusEl) statusEl.textContent = 'Reconectando stream...';
+      if (pill) { pill.classList.remove('is-live'); pill.classList.add('is-warn'); }
+    };
+    es.onmessage = e => {
+      const d = JSON.parse(e.data);
+      entries.push(d);
+      if (entries.length > 2000) entries.shift();
+      if (matches(d)) {
+        box.appendChild(createRow(d));
+        if (countEl) countEl.textContent = String(box.childElementCount);
+        if (autoScroll) box.scrollTop = box.scrollHeight;
+      }
+    };
+  })();
+  </script>
+</body>
+</html>

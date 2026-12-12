@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="es" class="dark">
+<head>
+  <title>{{.ServerName}} — {{if eq .Mode "register"}}Crear cuenta{{else}}Iniciar sesión{{end}}</title>
+  {{template "tz-head" .}}
+</head>
+<body>
+  {{template "tz-bg" .}}
+  {{template "tz-header" .}}
+
+  <main class="tz-main">
+    <div class="tz-container">
+      <div class="tz-auth-stage">
+        <section class="tz-auth-card" aria-label="Autenticación de cuenta">
+          <div class="tz-auth-head">
+            <span class="tz-brand-mark" style="margin:0 auto;width:48px;height:48px;border-radius:15px" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" style="width:26px;height:26px">
+                <rect x="2" y="6" width="20" height="12" rx="4"/>
+                <line x1="6" y1="12" x2="10" y2="12"/>
+                <line x1="8" y1="10" x2="8" y2="14"/>
+                <circle cx="15.5" cy="11" r="1" fill="currentColor"/>
+                <circle cx="17.5" cy="13" r="1" fill="currentColor"/>
+              </svg>
+            </span>
+            <h1>{{if eq .Mode "register"}}Únete a <span class="tz-script-accent">{{.ServerName}}</span>{{else}}Bienvenido de <span class="tz-script-accent">vuelta.</span>{{end}}</h1>
+            <p>{{if eq .Mode "register"}}Crea tu cuenta para vincular tu Nintendo Switch y obtener tu Código de Amigo.{{else}}Inicia sesión para gestionar tus amigos y salas en vivo.{{end}}</p>
+          </div>
+
+          <div class="tz-auth-tabs" role="tablist">
+            <a href="/login" class="{{if ne .Mode "register"}}is-active{{end}}" role="tab" aria-selected="{{if ne .Mode "register"}}true{{else}}false{{end}}">Iniciar sesión</a>
+            <a href="/register" class="{{if eq .Mode "register"}}is-active{{end}}" role="tab" aria-selected="{{if eq .Mode "register"}}true{{else}}false{{end}}">Crear cuenta</a>
+          </div>
+
+          {{if .ErrorMsg}}
+          <div class="tz-alert tz-alert-error" role="alert">
+            <svg class="tz-icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+            <span>{{.ErrorMsg}}</span>
+          </div>
+          {{end}}
+
+          {{if eq .Mode "register"}}
+          <form method="POST" action="/register">
+            <div class="tz-field">
+              <label class="tz-label" for="username">Usuario</label>
+              <input id="username" class="tz-input" name="username" required minlength="3" placeholder="ej: mario" autocomplete="username">
+            </div>
+            <div class="tz-field">
+              <label class="tz-label" for="nickname">Apodo en Switch</label>
+              <input id="nickname" class="tz-input" name="nickname" required placeholder="ej: Mario MX">
+            </div>
+            <div class="tz-field">
+              <label class="tz-label" for="email">Correo electrónico</label>
+              <input id="email" class="tz-input" name="email" type="email" required placeholder="mario@amigos.local" autocomplete="email">
+            </div>
+            <div class="tz-field">
+              <label class="tz-label" for="password">Contraseña</label>
+              <input id="password" class="tz-input" name="password" type="password" required minlength="4" placeholder="Mínimo 4 caracteres" autocomplete="new-password">
+            </div>
+            <div class="tz-field">
+              <label class="tz-label" for="country">País (código ISO-2)</label>
+              <input id="country" class="tz-input" name="country" value="MX" maxlength="2" style="text-transform:uppercase">
+            </div>
+            <button class="tz-btn tz-btn-primary tz-btn-lg tz-btn-block" type="submit">
+              <svg class="tz-icon" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><line x1="20" y1="8" x2="20" y2="14"/><line x1="23" y1="11" x2="17" y2="11"/></svg>
+              Crear cuenta y generar Código de Amigo
+            </button>
+          </form>
+          <div class="tz-auth-foot">
+            <a class="tz-link-primary" href="/login">Ya tengo cuenta</a>
+            <a href="/friends">Ver panel en vivo &rarr;</a>
+          </div>
+          {{else}}
+          <form method="POST" action="/login">
+            <div class="tz-field">
+              <label class="tz-label" for="login">Usuario o correo electrónico</label>
+              <input id="login" class="tz-input" name="login" required placeholder="tu@correo.com o usuario" autocomplete="username">
+            </div>
+            <div class="tz-field">
+              <label class="tz-label" for="password">Contraseña</label>
+              <input id="password" class="tz-input" name="password" type="password" required placeholder="Tu contraseña" autocomplete="current-password">
+            </div>
+            <button class="tz-btn tz-btn-primary tz-btn-lg tz-btn-block" type="submit">
+              <svg class="tz-icon" viewBox="0 0 24 24"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><polyline points="10 17 15 12 10 7"/><line x1="15" y1="12" x2="3" y2="12"/></svg>
+              Entrar al portal
+            </button>
+          </form>
+          <div class="tz-auth-foot">
+            <a class="tz-link-primary" href="/register">Crear cuenta nueva</a>
+            <a href="/friends">Ver panel en vivo &rarr;</a>
+          </div>
+          {{end}}
+        </section>
+      </div>
+    </div>
+  </main>
+
+  {{template "tz-footer" .}}
+</body>
+</html>

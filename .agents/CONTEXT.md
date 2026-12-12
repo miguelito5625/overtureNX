@@ -22,6 +22,7 @@ OvertureNX/
 ├── .agents/
 │   ├── STATE.md                     # Estado vivo del proyecto y checklist de pruebas
 │   ├── CONTEXT.md                   # Este documento de referencia técnica
+│   ├── FRONTEND_DESIGN.md           # Referencia visual oficial (Themezer) y sistema de diseño frontend
 │   └── skills/
 │       └── overture-dev/SKILL.md    # Runbook de compilación, pruebas y análisis de logs
 ├── scripts/
@@ -46,7 +47,7 @@ OvertureNX/
 │       ├── certs/                   # Auto CA + Wildcard *.nintendo.* + Portal TLS + RS256 JWKS
 │       ├── db/                      # SQLite (users, device_accounts, oauth_sessions, friendships, presence)
 │       ├── sni/                     # Enrutador TLS :443 y HTTP :80
-│       ├── portal/                  # Portal web + SSE presencia en vivo + visor de logs
+│       ├── portal/                  # Portal web (estética oficial Themezer + //go:embed CSS/templates) + SSE presencia/logs
 │       ├── auth/                    # accounts.nintendo.com, dauth v6-v8, aauth v3-v5, dragons
 │       ├── baas/                    # BAAS (m-lp1 + hash clásico), amigos y presencia
 │       ├── stubs/                   # ctest, bcat, penne, bvc, op2, service-status

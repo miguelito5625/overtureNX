@@ -1,0 +1,421 @@
+<!DOCTYPE html>
+<html lang="es" class="dark">
+<head>
+  <title>{{.ServerName}} — Amigos en Vivo</title>
+  {{template "tz-head" .}}
+</head>
+<body>
+  {{template "tz-bg" .}}
+  {{template "tz-header" .}}
+
+  <main class="tz-main">
+    <div class="tz-container">
+      <!-- Themezer Sub-bar: Breadcrumb + Tabs -->
+      <div class="tz-subbar">
+        <div class="tz-breadcrumb" aria-label="Ruta actual">
+          <a href="/friends">
+            <svg class="tz-icon" viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="4"/><line x1="6" y1="12" x2="10" y2="12"/><line x1="8" y1="10" x2="8" y2="14"/></svg>
+            Switch
+          </a>
+          <span aria-hidden="true">&rsaquo;</span>
+          <span class="tz-breadcrumb-current">
+            <svg class="tz-icon" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+            Amigos en Vivo
+          </span>
+        </div>
+
+        <nav class="tz-tabs" aria-label="Secciones del portal">
+          <a class="tz-tab is-active" href="/friends">
+            <svg class="tz-icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>
+            <span>Explorar</span>
+          </a>
+          <a class="tz-tab" href="/logs">
+            <svg class="tz-icon" viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+            <span>Logs en Vivo</span>
+          </a>
+          <a class="tz-tab" href="/certs/ca.crt">
+            <svg class="tz-icon" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+            <span>Certificado CA</span>
+          </a>
+        </nav>
+      </div>
+
+      <!-- Hero Band + Joined Live Counters -->
+      <section class="tz-hero-band">
+        <div>
+          <h1 class="tz-hero-title">Jugadores en tu red <span class="tz-script-accent">en vivo.</span></h1>
+          <p class="tz-hero-sub">Presencia en tiempo real de consolas Nintendo Switch conectadas a {{.ServerName}}, salas NEX activas y gestión de amigos.</p>
+        </div>
+
+        <div class="tz-joined" aria-label="Resumen en tiempo real">
+          <div class="tz-stat-pill tz-stat-playing">
+            <svg class="tz-icon" viewBox="0 0 24 24"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+            <span><strong id="stat-playing">0</strong> jugando</span>
+          </div>
+          <div class="tz-stat-pill tz-stat-online">
+            <svg class="tz-icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/></svg>
+            <span><strong id="stat-online">0</strong> en línea</span>
+          </div>
+          <div class="tz-stat-pill tz-stat-total">
+            <svg class="tz-icon" viewBox="0 0 24 24"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+            <span><strong id="stat-total">{{len .Presence}}</strong> registrados</span>
+          </div>
+        </div>
+      </section>
+
+      {{if .FlashMsg}}
+      <div class="tz-alert tz-alert-success" role="status">
+        <svg class="tz-icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg>
+        <span>{{.FlashMsg}}</span>
+      </div>
+      {{end}}
+
+      <!-- Two-Column Themezer Listing Workspace -->
+      <div class="tz-workspace">
+        <!-- Left Frosted Sidebar -->
+        <aside class="tz-sidebar">
+          <!-- Filter Panel -->
+          <section class="tz-panel" aria-label="Buscar y filtrar jugadores">
+            <h2 class="tz-panel-title">
+              <svg class="tz-icon" viewBox="0 0 24 24"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>
+              Buscar y filtrar
+            </h2>
+            <p class="tz-panel-sub"><span id="result-count">{{len .Presence}}</span> jugadores visibles</p>
+
+            <div class="tz-field">
+              <div class="tz-input-wrap">
+                <svg class="tz-icon tz-input-ic" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                <input id="sidebar-search" class="tz-input" type="search" placeholder="Apodo, juego o SW-..." autocomplete="off">
+              </div>
+            </div>
+
+            <div class="tz-label">Estado de presencia</div>
+            <div class="tz-chip-group" id="state-filters" role="group" aria-label="Filtrar por estado">
+              <button type="button" class="tz-chip is-active" data-state="ALL">Todos</button>
+              <button type="button" class="tz-chip" data-state="PLAYING">Jugando</button>
+              <button type="button" class="tz-chip" data-state="ONLINE">En línea</button>
+              <button type="button" class="tz-chip" data-state="INACTIVE">Ausente</button>
+              <button type="button" class="tz-chip" data-state="OFFLINE">Offline</button>
+            </div>
+          </section>
+
+          <!-- User Profile & Friends Management Panel -->
+          {{if .User}}
+          <section class="tz-panel" aria-label="Tu perfil OvertureNX">
+            <h2 class="tz-panel-title">
+              <span class="tz-avatar-xs">{{initial .User.Nickname}}</span>
+              <span>{{.User.Nickname}}</span>
+            </h2>
+            <p class="tz-panel-sub">Perfil vinculado en la red privada</p>
+
+            <div class="tz-meta-list">
+              <div class="tz-meta-row">
+                <span class="tz-meta-key">Código de Amigo</span>
+                <button type="button" class="tz-copy-btn" data-copy="{{.User.FriendCode}}" title="Copiar código de amigo">
+                  <span>{{.User.FriendCode}}</span>
+                </button>
+              </div>
+              <div class="tz-meta-row">
+                <span class="tz-meta-key">BAAS ID</span>
+                <span class="tz-mono">{{.User.BAASUserID}}</span>
+              </div>
+            </div>
+
+            <form method="POST" action="/friends/add">
+              <label class="tz-label" for="friend_code">Agregar amigo por código</label>
+              <div class="tz-field" style="margin-bottom:10px">
+                <input id="friend_code" class="tz-input" name="friend_code" placeholder="SW-0000-0000-0000" required autocomplete="off">
+              </div>
+              <button class="tz-btn tz-btn-primary tz-btn-block" type="submit">
+                <svg class="tz-icon" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><line x1="20" y1="8" x2="20" y2="14"/><line x1="23" y1="11" x2="17" y2="11"/></svg>
+                Enviar solicitud
+              </button>
+            </form>
+
+            {{if .Inbox}}
+            <div style="margin-top:18px;padding-top:14px;border-top:1px solid var(--tz-border)">
+              <div class="tz-label" style="margin-bottom:4px">Solicitudes recibidas ({{len .Inbox}})</div>
+              <div class="tz-inbox-list">
+                {{range .Inbox}}
+                <div class="tz-inbox-item">
+                  <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+                    <strong style="font-size:.9rem">{{.FromUser.Nickname}}</strong>
+                    <span class="tz-mono" style="font-size:.75rem">{{.FromUser.FriendCode}}</span>
+                  </div>
+                  <div class="tz-inbox-actions">
+                    <form method="POST" action="/friends/accept">
+                      <input type="hidden" name="request_id" value="{{.ID}}">
+                      <button class="tz-btn tz-btn-sm tz-btn-primary" type="submit">Aceptar</button>
+                    </form>
+                    <form method="POST" action="/friends/decline">
+                      <input type="hidden" name="request_id" value="{{.ID}}">
+                      <button class="tz-btn tz-btn-sm tz-btn-soft-switch" type="submit">Rechazar</button>
+                    </form>
+                  </div>
+                </div>
+                {{end}}
+              </div>
+            </div>
+            {{end}}
+          </section>
+          {{else}}
+          <section class="tz-panel" aria-label="Acceso a tu cuenta">
+            <h2 class="tz-panel-title">
+              <svg class="tz-icon" style="color:var(--tz-primary-hover)" viewBox="0 0 24 24"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><polyline points="10 17 15 12 10 7"/><line x1="15" y1="12" x2="3" y2="12"/></svg>
+              Conecta tu Switch
+            </h2>
+            <p class="tz-panel-sub">Crea tu cuenta para generar tu Código de Amigo, vincular tu perfil y gestionar solicitudes.</p>
+            <div style="display:grid;gap:8px">
+              <a class="tz-btn tz-btn-primary tz-btn-block" href="/register">Crear cuenta nueva</a>
+              <a class="tz-btn tz-btn-frosted tz-btn-block" href="/login">Ya tengo cuenta · Entrar</a>
+            </div>
+          </section>
+          {{end}}
+        </aside>
+
+        <!-- Right Main Content Area -->
+        <section class="tz-main-col" aria-label="Lista de jugadores en vivo">
+          <div class="tz-toolbar">
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+              <label for="sort-select" class="tz-label" style="margin:0;color:var(--tz-muted)">Orden:</label>
+              <select id="sort-select" class="tz-select" aria-label="Ordenar jugadores">
+                <option value="state">Actividad (Jugando primero)</option>
+                <option value="name">Nombre (A–Z)</option>
+              </select>
+            </div>
+
+            <div id="sse-pill" class="tz-sse-pill">
+              <span class="tz-live-dot" aria-hidden="true"></span>
+              <span id="sse-status">Conectando SSE...</span>
+            </div>
+          </div>
+
+          <div id="grid" class="tz-player-grid">
+            {{range .Presence}}
+            <article class="tz-player-card" data-uid="{{.UserID}}" data-state="{{.State}}">
+              <div class="tz-card-media tz-media-{{.State}}">
+                <div class="tz-card-media-top">
+                  <div class="tz-game-emblem" aria-hidden="true">{{if .GameIcon}}{{.GameIcon}}{{else}}🎮{{end}}</div>
+                  <span class="tz-badge tz-badge-{{.State}}">{{.State}}</span>
+                </div>
+                <div class="tz-card-media-game">{{if .GameName}}{{.GameName}}{{else}}Desconectado{{end}}</div>
+              </div>
+              <div class="tz-card-body">
+                <h3 class="tz-card-title">{{.Nickname}}</h3>
+                <div class="tz-card-sub">
+                  <svg class="tz-icon" viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="4"/><line x1="6" y1="12" x2="10" y2="12"/><line x1="8" y1="10" x2="8" y2="14"/></svg>
+                  <span>{{if .GameName}}{{.GameName}}{{else}}Sin actividad reciente{{end}}</span>
+                </div>
+                {{if .RoomID}}
+                <div class="tz-room-pill">
+                  <svg class="tz-icon" viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+                  <span>Sala NEX #{{.RoomID}} {{.RoomInfo}}</span>
+                </div>
+                {{end}}
+                <div class="tz-card-footer">
+                  <div class="tz-card-creator">
+                    <span class="tz-avatar-sm" aria-hidden="true">{{initial .Nickname}}</span>
+                    <span style="font-size:.82rem;color:var(--tz-fg-soft);font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{.Nickname}}</span>
+                  </div>
+                  <span class="tz-fc-pill">{{.FriendCode}}</span>
+                </div>
+              </div>
+            </article>
+            {{else}}
+            <div class="tz-empty">
+              <h3>Aún no hay jugadores registrados</h3>
+              <p style="margin:0 0 16px">Crea la primera cuenta en {{.ServerName}} y vincula tu Nintendo Switch para ver presencia en vivo aquí.</p>
+              <a class="tz-btn tz-btn-primary tz-btn-pill" href="/register">Crear primera cuenta</a>
+            </div>
+            {{end}}
+          </div>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  {{template "tz-footer" .}}
+
+  <script>
+  (function () {
+    const grid = document.getElementById('grid');
+    const st = document.getElementById('sse-status');
+    const ssePill = document.getElementById('sse-pill');
+    const statPlaying = document.getElementById('stat-playing');
+    const statOnline = document.getElementById('stat-online');
+    const statTotal = document.getElementById('stat-total');
+    const resultCount = document.getElementById('result-count');
+    const navSearch = document.getElementById('tz-nav-search-input');
+    const sideSearch = document.getElementById('sidebar-search');
+    const sortSelect = document.getElementById('sort-select');
+    const stateChips = document.querySelectorAll('#state-filters .tz-chip');
+
+    let items = new Map();
+    let filterState = 'ALL';
+    let filterQuery = '';
+    let sortMode = 'state';
+    let hasLoaded = false;
+
+    function esc(s) {
+      return String(s || '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+    }
+
+    function initialOf(name) {
+      const s = String(name || '?').trim();
+      return s ? s.charAt(0).toUpperCase() : '?';
+    }
+
+    function updateStats() {
+      let playing = 0, online = 0;
+      items.forEach(p => {
+        if (p.state === 'PLAYING') playing++;
+        else if (p.state === 'ONLINE' || p.state === 'INACTIVE') online++;
+      });
+      if (statPlaying) statPlaying.textContent = String(playing);
+      if (statOnline) statOnline.textContent = String(online);
+      if (statTotal) statTotal.textContent = String(items.size);
+    }
+
+    function render() {
+      updateStats();
+      if (!hasLoaded && items.size === 0) return;
+
+      const order = { PLAYING: 0, ONLINE: 1, INACTIVE: 2, OFFLINE: 3 };
+      const q = filterQuery.trim().toLowerCase();
+      let arr = Array.from(items.values());
+
+      if (filterState !== 'ALL') {
+        arr = arr.filter(p => (p.state || 'OFFLINE') === filterState);
+      }
+      if (q) {
+        arr = arr.filter(p =>
+          String(p.nickname || '').toLowerCase().includes(q) ||
+          String(p.friend_code || '').toLowerCase().includes(q) ||
+          String(p.game_name || '').toLowerCase().includes(q) ||
+          String(p.room_info || '').toLowerCase().includes(q)
+        );
+      }
+
+      if (sortMode === 'name') {
+        arr.sort((a, b) => String(a.nickname || '').localeCompare(String(b.nickname || '')));
+      } else {
+        arr.sort((a, b) => (order[a.state] ?? 9) - (order[b.state] ?? 9) || String(a.nickname || '').localeCompare(String(b.nickname || '')));
+      }
+
+      if (resultCount) resultCount.textContent = String(arr.length);
+
+      if (arr.length === 0) {
+        if (items.size === 0) {
+          grid.innerHTML = `
+            <div class="tz-empty">
+              <h3>Aún no hay jugadores registrados</h3>
+              <p style="margin:0 0 16px">Crea la primera cuenta y vincula tu Nintendo Switch para ver presencia en vivo aquí.</p>
+              <a class="tz-btn tz-btn-primary tz-btn-pill" href="/register">Crear primera cuenta</a>
+            </div>`;
+        } else {
+          grid.innerHTML = `
+            <div class="tz-empty">
+              <h3>Sin coincidencias</h3>
+              <p style="margin:0">No hay jugadores que coincidan con el filtro actual.</p>
+            </div>`;
+        }
+        return;
+      }
+
+      grid.innerHTML = arr.map(p => {
+        const state = esc(p.state || 'OFFLINE');
+        const nick = esc(p.nickname || 'Jugador');
+        const game = esc(p.game_name || 'Desconectado');
+        const icon = esc(p.game_icon || '🎮');
+        const fc = esc(p.friend_code || '');
+        const room = p.room_id
+          ? `<div class="tz-room-pill"><svg class="tz-icon" viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg><span>Sala NEX #${esc(p.room_id)} ${esc(p.room_info || '')}</span></div>`
+          : '';
+        return `
+          <article class="tz-player-card" data-uid="${esc(p.user_id)}" data-state="${state}">
+            <div class="tz-card-media tz-media-${state}">
+              <div class="tz-card-media-top">
+                <div class="tz-game-emblem" aria-hidden="true">${icon}</div>
+                <span class="tz-badge tz-badge-${state}">${state}</span>
+              </div>
+              <div class="tz-card-media-game">${game}</div>
+            </div>
+            <div class="tz-card-body">
+              <h3 class="tz-card-title">${nick}</h3>
+              <div class="tz-card-sub">
+                <svg class="tz-icon" viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="4"/><line x1="6" y1="12" x2="10" y2="12"/><line x1="8" y1="10" x2="8" y2="14"/></svg>
+                <span>${game}</span>
+              </div>
+              ${room}
+              <div class="tz-card-footer">
+                <div class="tz-card-creator">
+                  <span class="tz-avatar-sm" aria-hidden="true">${esc(initialOf(p.nickname))}</span>
+                  <span style="font-size:.82rem;color:var(--tz-fg-soft);font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${nick}</span>
+                </div>
+                <span class="tz-fc-pill">${fc}</span>
+              </div>
+            </div>
+          </article>`;
+      }).join('');
+    }
+
+    // Sync navbar + sidebar search inputs
+    function onSearchInput(val, src) {
+      filterQuery = val;
+      if (navSearch && src !== navSearch) navSearch.value = val;
+      if (sideSearch && src !== sideSearch) sideSearch.value = val;
+      render();
+    }
+    if (navSearch) navSearch.addEventListener('input', e => onSearchInput(e.target.value, navSearch));
+    if (sideSearch) sideSearch.addEventListener('input', e => onSearchInput(e.target.value, sideSearch));
+    if (sortSelect) sortSelect.addEventListener('change', e => { sortMode = e.target.value; render(); });
+
+    stateChips.forEach(chip => {
+      chip.addEventListener('click', () => {
+        stateChips.forEach(c => c.classList.remove('is-active'));
+        chip.classList.add('is-active');
+        filterState = chip.getAttribute('data-state') || 'ALL';
+        render();
+      });
+    });
+
+    // Live SSE + fallback polling (100% preserved existing endpoints & events)
+    const ev = new EventSource('/api/presence/stream');
+    ev.onopen = () => {
+      if (st) st.textContent = 'En vivo (SSE conectado)';
+      if (ssePill) { ssePill.classList.add('is-live'); ssePill.classList.remove('is-warn'); }
+    };
+    ev.onerror = () => {
+      if (st) st.textContent = 'Reconectando SSE...';
+      if (ssePill) { ssePill.classList.remove('is-live'); ssePill.classList.add('is-warn'); }
+    };
+    ev.addEventListener('snapshot', e => {
+      const arr = JSON.parse(e.data);
+      hasLoaded = true;
+      items.clear();
+      arr.forEach(p => items.set(p.user_id, p));
+      render();
+    });
+    ev.addEventListener('update', e => {
+      const p = JSON.parse(e.data);
+      hasLoaded = true;
+      items.set(p.user_id, p);
+      render();
+    });
+
+    async function pollPresence() {
+      try {
+        const r = await fetch('/api/presence', { cache: 'no-store' });
+        if (!r.ok) return;
+        const arr = await r.json();
+        hasLoaded = true;
+        items.clear();
+        arr.forEach(p => items.set(p.user_id, p));
+        render();
+      } catch (_) {}
+    }
+    setInterval(pollPresence, 5000);
+  })();
+  </script>
+</body>
+</html>

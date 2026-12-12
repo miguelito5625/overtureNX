@@ -1,6 +1,6 @@
 # Estado del Proyecto — OvertureNX
 
-> Última actualización: 2026-12-11 (**¡HITO COMPLETO EN HARDWARE REAL SWITCH FW 23.0.1 — Prueba #12 EXITOSA!** Vinculación de cuenta, `nnFriends`, `BCAT`, Portal Web en HTTP `:80` con presencia en vivo `PLAYING · Mario Kart 8 Deluxe`, y entrada sin errores a **Mario Kart 8 Deluxe → Internet → 1J** verificados extremo a extremo sin errores ni llamadas `[UNHANDLED]`/`[NEX UNIMPLEMENTED]`. Por petición del usuario, **no agregar más entradas de historial de pruebas a este archivo de momento** para evitar que crezca.)
+> Última actualización: 2026-12-12 (Frontend web y `LoginApplet` rediseñados íntegramente con la referencia visual oficial de **Themezer** documentada en `.agents/FRONTEND_DESIGN.md`; tests 100% PASS, `dist/server/overture-server.exe` recompilado `19.97 MB`, deadlock SQLite en `listFriendRequests` corregido y `server.log` limpiado. Por petición del usuario, **no agregar más entradas de historial de pruebas a este archivo de momento** para evitar que crezca.)
 
 ## Resumen de Fases (`plan.md`)
 

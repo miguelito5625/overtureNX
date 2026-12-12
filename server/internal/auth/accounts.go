@@ -83,34 +83,221 @@ var switchLoginTpl = template.Must(template.New("switch_login").Parse(`<!DOCTYPE
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{.ServerName}} - Vincular Cuenta</title>
 <style>
-  body { margin:0; padding:20px; background:#141824; color:#f2f5fa; font-family: sans-serif; }
-  .card { max-width:520px; margin:12px auto; background:#1e2436; border:2px solid #e60012; border-radius:14px; padding:22px; }
-  h1 { margin:0 0 6px 0; font-size:24px; color:#ffffff; }
-  .sub { color:#aeb9d4; font-size:14px; margin-bottom:16px; }
-  .err { background:#5c1922; border:1px solid #ff5c70; color:#ffd7dc; padding:10px 12px; border-radius:8px; margin-bottom:14px; font-size:14px; }
-  label { display:block; font-size:14px; font-weight:bold; margin:10px 0 5px 0; color:#d8e1f5; }
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    padding: 20px 16px;
+    background-color: #0c0a09;
+    background-image:
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='24' viewBox='0 0 40 24'%3E%3Cpath d='M0 16 L20 4 L40 16 L40 22 L20 10 L0 22 Z' fill='%23ffffff' fill-opacity='0.045'/%3E%3C/svg%3E"),
+      radial-gradient(ellipse 75% 65% at 15% 18%, rgba(7, 114, 78, 0.52) 0%, transparent 66%),
+      radial-gradient(ellipse 75% 65% at 88% 14%, rgba(126, 16, 102, 0.44) 0%, transparent 64%),
+      linear-gradient(135deg, #07261c 0%, #0c0a09 50%, #21081d 100%);
+    color: #ffffff;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+  }
+  .top-pill {
+    width: 100%;
+    max-width: 520px;
+    margin-bottom: 14px;
+    padding: 10px 16px;
+    border-radius: 999px;
+    background: rgba(12, 10, 9, 0.58);
+    border: 1px solid rgba(68, 64, 60, 0.62);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 17px;
+    font-weight: 800;
+    letter-spacing: -0.02em;
+  }
+  .brand-mark {
+    width: 32px;
+    height: 32px;
+    border-radius: 10px;
+    background: linear-gradient(135deg, #ff00ce 0%, #00d079 100%);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .switch-badge {
+    padding: 5px 11px;
+    border-radius: 999px;
+    background: #500006;
+    border: 1px solid rgba(255, 89, 102, 0.38);
+    color: #ff5966;
+    font-size: 12px;
+    font-weight: 700;
+  }
+  .card {
+    width: 100%;
+    max-width: 520px;
+    background: rgba(12, 10, 9, 0.66);
+    border: 1px solid rgba(68, 64, 60, 0.68);
+    border-radius: 24px;
+    padding: 26px 24px 22px;
+    box-shadow: 0 20px 40px rgba(0, 0, 0, 0.55);
+    position: relative;
+    overflow: hidden;
+  }
+  .card-accent {
+    position: absolute;
+    top: 0; left: 0; right: 0;
+    height: 3px;
+    background: linear-gradient(90deg, #ff00ce 0%, #00d079 100%);
+  }
+  h1 {
+    margin: 0 0 6px 0;
+    font-size: 24px;
+    font-weight: 900;
+    letter-spacing: -0.02em;
+    color: #ffffff;
+  }
+  .sub {
+    color: #a8a29e;
+    font-size: 14px;
+    margin-bottom: 18px;
+    line-height: 1.45;
+  }
+  .tabs {
+    display: flex;
+    gap: 6px;
+    padding: 4px;
+    margin-bottom: 18px;
+    border-radius: 14px;
+    background: rgba(12, 10, 9, 0.72);
+    border: 1px solid rgba(68, 64, 60, 0.58);
+  }
+  .tab {
+    flex: 1;
+    text-align: center;
+    padding: 10px 12px;
+    border-radius: 10px;
+    font-size: 14px;
+    font-weight: 700;
+    color: #a8a29e;
+    text-decoration: none;
+  }
+  .tab.active {
+    background: #172554;
+    color: #60a5fa;
+  }
+  .err {
+    background: rgba(69, 10, 10, 0.85);
+    border: 1px solid rgba(239, 68, 68, 0.55);
+    color: #fca5a5;
+    padding: 11px 14px;
+    border-radius: 12px;
+    margin-bottom: 14px;
+    font-size: 14px;
+    font-weight: 600;
+  }
+  label {
+    display: block;
+    font-size: 13px;
+    font-weight: 700;
+    margin: 12px 0 6px 0;
+    color: #e7e5e4;
+  }
   input[type=text], input[type=email], input[type=password] {
-    width:100%; box-sizing:border-box; padding:11px; font-size:16px;
-    border-radius:8px; border:1px solid #3c4766; background:#0f1320; color:#ffffff;
+    width: 100%;
+    height: 46px;
+    padding: 0 14px;
+    font-size: 16px;
+    border-radius: 14px;
+    border: 1px solid rgba(68, 64, 60, 0.75);
+    background: rgba(12, 10, 9, 0.78);
+    color: #ffffff;
+    outline: none;
+  }
+  input[type=text]:focus, input[type=email]:focus, input[type=password]:focus {
+    border-color: #0ab379;
+    box-shadow: 0 0 0 2px rgba(10, 179, 121, 0.35);
   }
   button {
-    width:100%; margin-top:16px; padding:13px; font-size:17px; font-weight:bold;
-    border:none; border-radius:10px; background:#e60012; color:#ffffff; cursor:pointer;
+    width: 100%;
+    margin-top: 18px;
+    height: 48px;
+    font-size: 16px;
+    font-weight: 800;
+    border: none;
+    border-radius: 14px;
+    background: #0ab379;
+    color: #041f15;
+    cursor: pointer;
+  }
+  button:hover, button:focus {
+    background: #2fd898;
   }
   .alt {
-    display:block; text-align:center; margin-top:14px; padding:11px;
-    border-radius:10px; border:1px solid #3c4766; background:#161b2c;
-    color:#7ce8ff; text-decoration:none; font-size:14px; font-weight:bold;
+    display: block;
+    text-align: center;
+    margin-top: 12px;
+    padding: 12px;
+    border-radius: 14px;
+    border: 1px solid rgba(68, 64, 60, 0.68);
+    background: rgba(28, 25, 23, 0.65);
+    color: #2fd898;
+    text-decoration: none;
+    font-size: 14px;
+    font-weight: 700;
   }
-  .hint { margin-top:14px; font-size:12px; color:#96a3c2; line-height:1.45; text-align:center; }
-  code { background:#0f1320; padding:2px 6px; border-radius:4px; color:#7ce8ff; }
+  .hint {
+    margin-top: 16px;
+    padding-top: 14px;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+    font-size: 12px;
+    color: #a8a29e;
+    line-height: 1.5;
+    text-align: center;
+  }
+  code {
+    background: #053047;
+    border: 1px solid rgba(24, 205, 248, 0.32);
+    padding: 2px 8px;
+    border-radius: 8px;
+    color: #18cdf8;
+    font-family: monospace;
+  }
 </style>
 </head>
 <body>
+  <div class="top-pill">
+    <div class="brand">
+      <span class="brand-mark">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="2" y="6" width="20" height="12" rx="4"/>
+          <line x1="6" y1="12" x2="10" y2="12"/>
+          <line x1="8" y1="10" x2="8" y2="14"/>
+          <circle cx="15.5" cy="11" r="1" fill="#ffffff"/>
+          <circle cx="17.5" cy="13" r="1" fill="#ffffff"/>
+        </svg>
+      </span>
+      <span>{{.ServerName}}</span>
+    </div>
+    <span class="switch-badge">Nintendo Switch</span>
+  </div>
+
   <div class="card">
-    <h1>{{.ServerName}}</h1>
+    <div class="card-accent"></div>
     {{if eq .Mode "register"}}
-    <div class="sub">Crear cuenta nueva y vincularla a este perfil de Switch</div>
+    <h1>Crear cuenta</h1>
+    <div class="sub">Registra una cuenta nueva y vincúlala al instante a este perfil de Nintendo Switch.</div>
+    <div class="tabs">
+      <a class="tab" href="{{.SwitchURL}}">Iniciar sesión</a>
+      <span class="tab active">Crear cuenta</span>
+    </div>
     {{if .ErrorMsg}}<div class="err">{{.ErrorMsg}}</div>{{end}}
     <form method="POST" action="/connect/1.0.0/authorize">
       <input type="hidden" name="action" value="register">
@@ -123,15 +310,20 @@ var switchLoginTpl = template.Must(template.New("switch_login").Parse(`<!DOCTYPE
       <input type="hidden" name="nonce" value="{{.Nonce}}">
       <label for="username">Usuario</label>
       <input id="username" name="username" type="text" required placeholder="Ej: jugador1">
-      <label for="email">Correo electronico</label>
+      <label for="email">Correo electrónico</label>
       <input id="email" name="email" type="email" required placeholder="tu@correo.com">
-      <label for="password">Contrasena (min. 4 caracteres)</label>
-      <input id="password" name="password" type="password" required placeholder="Contrasena">
+      <label for="password">Contraseña (mín. 4 caracteres)</label>
+      <input id="password" name="password" type="password" required placeholder="Contraseña">
       <button type="submit">Crear cuenta y vincular</button>
     </form>
-    <a class="alt" href="{{.SwitchURL}}">Ya tengo cuenta - Iniciar sesion</a>
+    <a class="alt" href="{{.SwitchURL}}">Ya tengo cuenta — Iniciar sesión</a>
     {{else}}
-    <div class="sub">Iniciar sesion para vincular perfil de Nintendo Switch</div>
+    <h1>Vincular perfil</h1>
+    <div class="sub">Inicia sesión con tu cuenta de {{.ServerName}} para conectar tu Nintendo Switch.</div>
+    <div class="tabs">
+      <span class="tab active">Iniciar sesión</span>
+      <a class="tab" href="{{.SwitchURL}}">Crear cuenta</a>
+    </div>
     {{if .ErrorMsg}}<div class="err">{{.ErrorMsg}}</div>{{end}}
     <form method="POST" action="/connect/1.0.0/authorize">
       <input type="hidden" name="action" value="login">
@@ -144,13 +336,13 @@ var switchLoginTpl = template.Must(template.New("switch_login").Parse(`<!DOCTYPE
       <input type="hidden" name="nonce" value="{{.Nonce}}">
       <label for="login">Correo o Usuario</label>
       <input id="login" name="login" type="text" required placeholder="tu@correo.com o usuario">
-      <label for="password">Contrasena</label>
-      <input id="password" name="password" type="password" required placeholder="Tu contrasena">
+      <label for="password">Contraseña</label>
+      <input id="password" name="password" type="password" required placeholder="Tu contraseña">
       <button type="submit">Vincular esta cuenta</button>
     </form>
-    <a class="alt" href="{{.SwitchURL}}">No tengo cuenta - Crear una aqui</a>
+    <a class="alt" href="{{.SwitchURL}}">No tengo cuenta — Crear una aquí</a>
     <div class="hint">
-      Tambien puedes gestionar amigos desde tu PC/movil en <code>{{.PortalURL}}</code>
+      También puedes gestionar amigos en vivo desde tu PC o móvil en <code>{{.PortalURL}}</code>
     </div>
     {{end}}
   </div>

@@ -624,16 +624,19 @@ func (s *Store) listFriendRequests(q string, uid int64) ([]*FriendRequest, error
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	var out []*FriendRequest
 	for rows.Next() {
 		var fr FriendRequest
 		if err := rows.Scan(&fr.ID, &fr.FromUserID, &fr.ToUserID, &fr.Status, &fr.CreatedAt, &fr.UpdatedAt); err != nil {
+			_ = rows.Close()
 			return nil, err
 		}
+		out = append(out, &fr)
+	}
+	_ = rows.Close()
+	for _, fr := range out {
 		fr.FromUser, _ = s.GetUserByID(fr.FromUserID)
 		fr.ToUser, _ = s.GetUserByID(fr.ToUserID)
-		out = append(out, &fr)
 	}
 	return out, nil
 }

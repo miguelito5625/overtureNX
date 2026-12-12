@@ -1,0 +1,203 @@
+{{define "tz-head"}}
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0c0a09">
+<link rel="icon" href="/favicon.ico" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Caveat:wght@700&family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/themezer.css">
+{{end}}
+
+{{define "tz-bg"}}
+<div class="tz-bg-layer" aria-hidden="true"></div>
+<div class="tz-bg-pattern" aria-hidden="true"></div>
+{{end}}
+
+{{define "tz-header"}}
+<div class="tz-header-shell">
+  <header id="tz-header" class="tz-header">
+    <div class="tz-header-left">
+      <div class="tz-menu-wrap">
+        <button id="tz-menu-btn" class="tz-menu-trigger" type="button" aria-expanded="false" aria-controls="tz-menu-popover" aria-label="Abrir menú de navegación">
+          <svg class="tz-icon" viewBox="0 0 24 24"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="20" y2="18"/></svg>
+          <span class="tz-desktop-only">Menú</span>
+          <svg class="tz-icon tz-desktop-only" viewBox="0 0 24 24" style="width:.9em;height:.9em"><polyline points="6 9 12 15 18 9"/></svg>
+        </button>
+        <div id="tz-menu-popover" class="tz-menu-popover" role="menu">
+          <a class="tz-menu-item {{if eq .Page "friends"}}is-active{{end}}" href="/friends" role="menuitem">
+            <span class="tz-menu-item-left">
+              <svg class="tz-icon" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+              Amigos en Vivo
+            </span>
+          </a>
+          <a class="tz-menu-item {{if eq .Page "logs"}}is-active{{end}}" href="/logs" role="menuitem">
+            <span class="tz-menu-item-left">
+              <svg class="tz-icon" viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+              Logs del Servidor
+            </span>
+          </a>
+          <a class="tz-menu-item" href="/certs/ca.crt" role="menuitem">
+            <span class="tz-menu-item-left">
+              <svg class="tz-icon" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+              Descargar Certificado CA
+            </span>
+          </a>
+          <div class="tz-menu-divider"></div>
+          <a class="tz-menu-item" href="/api/presence" target="_blank" rel="noopener" role="menuitem">
+            <span class="tz-menu-item-left">
+              <svg class="tz-icon" viewBox="0 0 24 24"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+              API Presencia (JSON)
+            </span>
+          </a>
+          <a class="tz-menu-item" href="/health" target="_blank" rel="noopener" role="menuitem">
+            <span class="tz-menu-item-left">
+              <svg class="tz-icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg>
+              Estado del Servidor
+            </span>
+          </a>
+          {{if not .User}}
+          <div class="tz-menu-divider"></div>
+          <a class="tz-menu-item {{if eq .Page "login"}}is-active{{end}}" href="/login" role="menuitem">
+            <span class="tz-menu-item-left">
+              <svg class="tz-icon" viewBox="0 0 24 24"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><polyline points="10 17 15 12 10 7"/><line x1="15" y1="12" x2="3" y2="12"/></svg>
+              Iniciar sesión
+            </span>
+          </a>
+          <a class="tz-menu-item {{if eq .Page "register"}}is-active{{end}}" href="/register" role="menuitem">
+            <span class="tz-menu-item-left">
+              <svg class="tz-icon" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><line x1="20" y1="8" x2="20" y2="14"/><line x1="23" y1="11" x2="17" y2="11"/></svg>
+              Crear cuenta
+            </span>
+          </a>
+          {{end}}
+        </div>
+      </div>
+
+      <a class="tz-brand" href="/friends">
+        <span class="tz-brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="2" y="6" width="20" height="12" rx="4"/>
+            <line x1="6" y1="12" x2="10" y2="12"/>
+            <line x1="8" y1="10" x2="8" y2="14"/>
+            <circle cx="15.5" cy="11" r="1" fill="currentColor"/>
+            <circle cx="17.5" cy="13" r="1" fill="currentColor"/>
+          </svg>
+        </span>
+        <span class="tz-brand-name">{{.ServerName}}</span>
+      </a>
+    </div>
+
+    <div class="tz-header-right">
+      {{if .HasSearch}}
+      <div class="tz-nav-search tz-desktop-only">
+        <svg class="tz-icon tz-search-ic" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        <input id="tz-nav-search-input" type="search" data-tz-search placeholder="{{.SearchPlaceholder}}" autocomplete="off">
+        <kbd>/</kbd>
+      </div>
+      {{end}}
+
+      <a class="tz-btn tz-btn-ghost tz-desktop-only" href="/logs">
+        <svg class="tz-icon" viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+        Logs
+      </a>
+      <a class="tz-btn tz-btn-ghost tz-desktop-only" href="/certs/ca.crt">
+        <svg class="tz-icon" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+        CA
+      </a>
+
+      {{if .User}}
+        <span class="tz-user-chip tz-desktop-only" title="{{.User.FriendCode}}">
+          <span class="tz-avatar-xs">{{initial .User.Nickname}}</span>
+          <strong>{{.User.Nickname}}</strong>
+          <span class="tz-mono" style="font-size:.76rem">{{.User.FriendCode}}</span>
+        </span>
+        <a class="tz-btn tz-btn-soft-switch tz-btn-pill" href="/logout">
+          <svg class="tz-icon" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+          <span>Salir</span>
+        </a>
+      {{else}}
+        <a class="tz-btn tz-btn-ghost tz-desktop-only" href="/login">Entrar</a>
+        <a class="tz-btn tz-btn-primary tz-btn-pill" href="/register">
+          <svg class="tz-icon" viewBox="0 0 24 24"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><polyline points="10 17 15 12 10 7"/><line x1="15" y1="12" x2="3" y2="12"/></svg>
+          <span>Registrarse</span>
+        </a>
+      {{end}}
+    </div>
+  </header>
+</div>
+{{end}}
+
+{{define "tz-footer"}}
+<footer class="tz-footer">
+  <div class="tz-container">
+    <div class="tz-footer-grid">
+      <div>
+        <div class="tz-footer-col-title">Portal de Red Privada</div>
+        <div class="tz-joined-col">
+          <a class="tz-footer-row" href="/friends">
+            <span class="tz-footer-row-left">
+              <svg class="tz-icon" style="color:var(--tz-primary-hover)" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+              <span>
+                <span class="tz-footer-row-title" style="display:block">Amigos y Presencia en Vivo</span>
+                <span class="tz-footer-row-sub">Estado SSE en tiempo real, juegos y salas NEX</span>
+              </span>
+            </span>
+            <svg class="tz-icon" style="color:var(--tz-muted)" viewBox="0 0 24 24"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
+          </a>
+          <a class="tz-footer-row" href="/logs">
+            <span class="tz-footer-row-left">
+              <svg class="tz-icon" style="color:var(--tz-blue-text)" viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+              <span>
+                <span class="tz-footer-row-title" style="display:block">Consola de Logs Forense</span>
+                <span class="tz-footer-row-sub">Tráfico HTTP, TLS/SNI, Auth, BAAS, NEX y NNCS</span>
+              </span>
+            </span>
+            <svg class="tz-icon" style="color:var(--tz-muted)" viewBox="0 0 24 24"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
+          </a>
+        </div>
+      </div>
+
+      <div>
+        <div class="tz-footer-col-title">Herramientas y Diagnóstico</div>
+        <div class="tz-joined-col">
+          <a class="tz-footer-row" href="/certs/ca.crt">
+            <span class="tz-footer-row-left">
+              <svg class="tz-icon" style="color:var(--tz-secondary-light)" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+              <span>
+                <span class="tz-footer-row-title" style="display:block">Descargar Certificado CA</span>
+                <span class="tz-footer-row-sub">overture-nx-ca.crt para confianza TLS local</span>
+              </span>
+            </span>
+            <svg class="tz-icon" style="color:var(--tz-muted)" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          </a>
+          <a class="tz-footer-row" href="/health" target="_blank" rel="noopener">
+            <span class="tz-footer-row-left">
+              <svg class="tz-icon" style="color:var(--tz-cyan-text)" viewBox="0 0 24 24"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+              <span>
+                <span class="tz-footer-row-title" style="display:block">Salud del Servidor &amp; API</span>
+                <span class="tz-footer-row-sub">Estado JSON en vivo en /health y /api/presence</span>
+              </span>
+            </span>
+            <svg class="tz-icon" style="color:var(--tz-muted)" viewBox="0 0 24 24"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+          </a>
+        </div>
+      </div>
+    </div>
+
+    <div class="tz-footer-bottom">
+      <div class="tz-footer-disclaimer">
+        <strong>{{.ServerName}}</strong>
+        Red online privada autoalojada para Nintendo Switch (Atmosphère · FW 9.0.0–23.0.1+). Proyecto comunitario independiente no afiliado a Nintendo.
+      </div>
+      <div class="tz-footer-links">
+        <a href="/friends">Amigos</a>
+        <a href="/logs">Logs</a>
+        <a href="/api/presence" target="_blank" rel="noopener">API Presencia</a>
+        <a href="/health" target="_blank" rel="noopener">Status</a>
+      </div>
+    </div>
+  </div>
+</footer>
+<script src="/assets/portal.js" defer></script>
+{{end}}

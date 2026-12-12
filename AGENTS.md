@@ -8,6 +8,7 @@ Al iniciar cualquier sesión o tarea en este repositorio, **LEE SIEMPRE PRIMERO*
 1. `.agents/STATE.md` — Estado actual por fase, qué se ha compilado/probado en consola real, errores reportados por el usuario y próximos pasos inmediatos.
 2. `.agents/CONTEXT.md` — Decisiones de arquitectura, descubrimientos críticos de Horizon OS / Atmosphère / protocolos de Nintendo (fw 20–23), rutas de compilación (`C:\devkitPro`, Go) y rutas de logs.
 3. `.agents/skills/overture-dev/SKILL.md` — Procedimiento obligatorio de compilación, empaquetado del `.nro`, ejecución del servidor Go y diagnóstico por logs.
+4. `.agents/FRONTEND_DESIGN.md` — **Referencia visual oficial (Themezer)** y sistema de diseño obligatorio para cualquier creación o modificación del frontend web.
 
 ## Reglas Obligatorias de Trabajo
 
@@ -37,7 +38,12 @@ Al iniciar cualquier sesión o tarea en este repositorio, **LEE SIEMPRE PRIMERO*
    - Nunca habilitar `blank_prodinfo_emummc=0` en `sdmc:/exosphere.ini` sin haber escrito y verificado primero el archivo `dns.mitm` con bloqueo `127.0.0.1` para `*nintendo.*`.
    - Al volver a modo offline, restaurar siempre `blank_prodinfo_emummc=1` en `sdmc:/exosphere.ini` y conservar el bloqueo `127.0.0.1` en `emummc.txt`.
 
-5. **Control de versiones Git (OBLIGATORIO en cada cambio):**
+5. **Identidad Visual Frontend Obligatoria (Referencia Themezer):**
+   - Todo el frontend web de OvertureNX (Portal Web `/friends`, `/login`, `/register`, `/logs`, `LoginApplet` en `/connect/1.0.0/authorize` y cualquier pantalla o componente futuro) **DEBE mantener estrictamente la identidad visual de Themezer** documentada en `.agents/FRONTEND_DESIGN.md`.
+   - Usa siempre los tokens CSS `--tz-*` (`server/internal/portal/assets/themezer.css`), el lienzo oscuro piedra `#0c0a09` con gradiente ambiental esmeralda-a-magenta y patrón chevron, la barra superior flotante tipo píldora con cristal esmerilado, tarjetas `bg-frosted` con borde `rgba(68,64,60,0.58)` y anillo hover esmeralda `#0ab379`, geometría agrupada `.joined` y comportamiento responsive completo.
+   - Antes de crear o modificar cualquier vista/componente web, lee `.agents/FRONTEND_DESIGN.md` y verifica su checklist de consistencia.
+
+6. **Control de versiones Git (OBLIGATORIO en cada cambio):**
    - Después de CADA cambio solicitado por el usuario, haz `git add`, `git commit` con un mensaje descriptivo y sube los cambios a **ambos remotos**:
      - **GitHub (`github`):** `https://github.com/miguelito5625/overtureNX.git`
      - **GitLab (`gitlab`):** `https://gitlab.com/plusware-group/overturenx.git` (autenticación vía Git Credential Manager `credential.helper = manager`, nunca escribir tokens en comandos ni URLs).
