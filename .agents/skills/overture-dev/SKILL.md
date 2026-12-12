@@ -43,7 +43,7 @@ Verifica que:
    - Qué prueba concreta debe realizar el usuario a continuación.
 3. **Sube los cambios a GitHub y GitLab (OBLIGATORIO):**
    - Haz `git add` + `git commit` con un mensaje claro y descriptivo.
-   - Ejecuta `git push github main` (`https://github.com/miguelito5625/overtureNX.git`) y `git push gitlab main` (`git@gitlab.com:plusware-group/overturenx.git`).
+   - Ejecuta `git push github main` (`https://github.com/miguelito5625/overtureNX.git`) y `git push gitlab main` (`https://gitlab.com/plusware-group/overturenx.git`), usando Git Credential Manager (`credential.helper = manager`, sin tokens en comandos ni URLs).
 4. En tu respuesta al usuario, indícale claramente:
    - Qué archivo(s) copiar a la microSD (o si reiniciar `overture-server.exe`).
    - Qué acción probar en la Switch.

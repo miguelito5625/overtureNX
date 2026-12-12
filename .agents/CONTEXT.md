@@ -151,7 +151,8 @@ OvertureNX/
 ## 6. Repositorios Git (Subida Obligatoria en Cada Cambio)
 - Todo cambio solicitado por el usuario debe commitearse y subirse a **ambos remotos** (`main`):
   - **GitHub (`github`):** `https://github.com/miguelito5625/overtureNX.git`
-  - **GitLab (`gitlab`):** `git@gitlab.com:plusware-group/overturenx.git`
+  - **GitLab (`gitlab`):** `https://gitlab.com/plusware-group/overturenx.git`
+- **Autenticación:** Se utiliza Git Credential Manager (`credential.helper = manager`), por lo que Git toma automáticamente las credenciales guardadas en Windows para `github.com` y `gitlab.com` (sin tokens escritos en comandos ni en la URL).
 - Comandos de sincronización tras cada cambio:
   ```powershell
   git push github main

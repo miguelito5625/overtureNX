@@ -40,5 +40,5 @@ Al iniciar cualquier sesión o tarea en este repositorio, **LEE SIEMPRE PRIMERO*
 5. **Control de versiones Git (OBLIGATORIO en cada cambio):**
    - Después de CADA cambio solicitado por el usuario, haz `git add`, `git commit` con un mensaje descriptivo y sube los cambios a **ambos remotos**:
      - **GitHub (`github`):** `https://github.com/miguelito5625/overtureNX.git`
-     - **GitLab (`gitlab`):** `git@gitlab.com:plusware-group/overturenx.git`
+     - **GitLab (`gitlab`):** `https://gitlab.com/plusware-group/overturenx.git` (autenticación vía Git Credential Manager `credential.helper = manager`, nunca escribir tokens en comandos ni URLs).
    - Comandos: `git push github main` y `git push gitlab main` (o la rama actual).
