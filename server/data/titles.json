@@ -1,0 +1,85 @@
+{
+  "0100152000022000": {
+    "name": "Mario Kart 8 Deluxe",
+    "short": "MK8D",
+    "game_server_id": "2b309e01",
+    "access_key": "09c1c475",
+    "icon": "🏎️"
+  },
+  "01006a800016e000": {
+    "name": "Super Smash Bros. Ultimate",
+    "short": "SSBU",
+    "game_server_id": "23380901",
+    "access_key": "9587602b",
+    "icon": "⚔️"
+  },
+  "0100f8f0000a2000": {
+    "name": "Splatoon 2",
+    "short": "Splatoon 2",
+    "game_server_id": "2df33d01",
+    "access_key": "4eb18d39",
+    "icon": "🦑"
+  },
+  "0100c2500fc20000": {
+    "name": "Splatoon 3",
+    "short": "Splatoon 3",
+    "icon": "🎨"
+  },
+  "01006f8002326000": {
+    "name": "Animal Crossing: New Horizons",
+    "short": "ACNH",
+    "icon": "🏝️"
+  },
+  "01009b90006dc000": {
+    "name": "Super Mario Maker 2",
+    "short": "SMM2",
+    "game_server_id": "22306d00",
+    "access_key": "fdf6617f",
+    "icon": "🧱"
+  },
+  "01002da013484000": {
+    "name": "Mario Party Superstars",
+    "short": "MPS",
+    "icon": "🎲"
+  },
+  "010015100b514000": {
+    "name": "Super Mario 3D World + Bowser's Fury",
+    "short": "SM3DW",
+    "icon": "🐱"
+  },
+  "0100000000010000": {
+    "name": "Super Mario Odyssey",
+    "short": "SMO",
+    "icon": "🎩"
+  },
+  "01007ef00011e000": {
+    "name": "The Legend of Zelda: Breath of the Wild",
+    "short": "BotW",
+    "icon": "🗡️"
+  },
+  "0100f2c0115b6000": {
+    "name": "The Legend of Zelda: Tears of the Kingdom",
+    "short": "TotK",
+    "icon": "🛡️"
+  },
+  "010074f013262000": {
+    "name": "Pokemon Scarlet",
+    "short": "Scarlet",
+    "icon": "⚡"
+  },
+  "01008f6008c5e000": {
+    "name": "Pokemon Violet",
+    "short": "Violet",
+    "icon": "⚡"
+  },
+  "0100b04011742000": {
+    "name": "Monster Hunter Rise",
+    "short": "MHRise",
+    "icon": "🐉"
+  },
+  "0100000000001000": {
+    "name": "Menu HOME",
+    "short": "HOME",
+    "icon": "🏠"
+  }
+}

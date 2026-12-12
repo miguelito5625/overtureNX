@@ -1,0 +1,14 @@
+# Build & runtime outputs
+nro/build/
+dist/
+server/data/*.db
+server/data/*.db-*
+server/data/avatars/
+server/certs/
+server/logs/
+*.log
+*.exe
+*.elf
+*.nacp
+*.o
+*.d

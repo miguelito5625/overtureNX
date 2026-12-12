@@ -1,0 +1,431 @@
+#include "overture.hpp"
+#include "ui.hpp"
+
+#include <switch.h>
+#include <cstdio>
+#include <cstring>
+#include <string>
+
+using namespace overture;
+
+namespace {
+
+constexpr SplConfigItem kSplExosphereApiVersion = static_cast<SplConfigItem>(65000);
+constexpr SplConfigItem kSplExosphereEmummcType = static_cast<SplConfigItem>(65007);
+
+void refresh_status(const Config& cfg, SystemStatus& st) {
+    st.switch_ip = get_switch_ip_string();
+    st.hosts_path = get_target_hosts_path(cfg, st.is_emummc);
+    st.conflicting_hosts_warning = check_conflicting_hosts_files(st.hosts_path);
+    st.active_mode = detect_hosts_active_state(st.hosts_path, st.active_server_ip);
+    st.blank_prodinfo_emummc = read_blank_prodinfo_value(cfg.target_nand);
+    st.dns_debug_log_enabled = read_dns_debug_log_setting();
+
+    st.ssl_patches_available = count_ips_files(join_path(st.base_dir, cfg.ssl_patches_dir));
+    st.ssl_patches_installed = count_ips_files(SSL_PATCH_DEST_DIR);
+    st.browser_patches_available = count_ips_files(join_path(st.base_dir, cfg.browser_patches_dir));
+    st.browser_patches_installed = count_ips_files(BROWSER_PATCH_DEST_DIR);
+
+    if (!st.ssl_build_id.empty()) {
+        std::string hex64 = st.ssl_build_id + "000000000000000000000000";
+        st.ssl_patch_matched = has_matching_ssl_patch(join_path(st.base_dir, cfg.ssl_patches_dir), st.ssl_build_id, hex64);
+    }
+}
+
+void detect_system_info(SystemStatus& st) {
+    SetSysFirmwareVersion fw{};
+    if (R_SUCCEEDED(setsysGetFirmwareVersion(&fw))) {
+        st.fw_major = fw.major;
+        st.fw_minor = fw.minor;
+        st.fw_micro = fw.micro;
+        char buf[64];
+        snprintf(buf, sizeof(buf), "%u.%u.%u (%s)", fw.major, fw.minor, fw.micro, fw.display_version);
+        st.firmware_str = buf;
+    }
+
+    SetSysSerialNumber sn{};
+    if (R_SUCCEEDED(setsysGetSerialNumber(&sn))) {
+        std::string s(sn.number);
+        bool blank = s.empty() || s.find("0000000000") != std::string::npos;
+        st.prodinfo_is_blank_in_ram = blank;
+        log_info("PRODINFO en RAM: %s (prefijo=%.4s...)",
+                 blank ? "BLANKED/OCULTO (0000...)" : "REAL/ACTIVO (listo para vincular)",
+                 s.empty() ? "NONE" : s.c_str());
+    }
+
+    std::string ssl40, ssl64;
+    if (detect_running_ssl_build_id(ssl40, ssl64)) {
+        st.ssl_build_id = ssl40;
+    }
+
+    u64 val = 0;
+    if (R_SUCCEEDED(splGetConfig(kSplExosphereApiVersion, &val))) {
+        st.spl_ok = true;
+        u8 major = static_cast<u8>((val >> 56) & 0xFF);
+        u8 minor = static_cast<u8>((val >> 48) & 0xFF);
+        u8 micro = static_cast<u8>((val >> 40) & 0xFF);
+        char buf[32];
+        snprintf(buf, sizeof(buf), "AMS %u.%u.%u", major, minor, micro);
+        st.ams_version_str = buf;
+    }
+
+    u64 emu = 0;
+    if (R_SUCCEEDED(splGetConfig(kSplExosphereEmummcType, &emu))) {
+        st.is_emummc = (emu != 0);
+    }
+
+    log_info("Sistema detectado: FW=%s | %s | emuMMC=%s",
+             st.firmware_str.c_str(), st.ams_version_str.c_str(),
+             st.is_emummc ? "SI" : "NO");
+}
+
+bool show_ip_keyboard(const std::string& initial, std::string& out_ip) {
+    SwkbdConfig kbd{};
+    Result rc = swkbdCreate(&kbd, 0);
+    if (R_FAILED(rc)) {
+        log_error("swkbdCreate fallo: 0x%x", rc);
+        return false;
+    }
+    swkbdConfigMakePresetDefault(&kbd);
+    swkbdConfigSetHeaderText(&kbd, "IP del servidor OvertureNX (IPv4)");
+    swkbdConfigSetSubText(&kbd, "Ejemplo: 192.168.1.18");
+    swkbdConfigSetInitialText(&kbd, initial.c_str());
+    swkbdConfigSetStringLenMax(&kbd, 15);
+    swkbdConfigSetType(&kbd, SwkbdType_Normal);
+
+    char outbuf[64] = {};
+    rc = swkbdShow(&kbd, outbuf, sizeof(outbuf));
+    swkbdClose(&kbd);
+    if (R_FAILED(rc)) {
+        log_info("Teclado cancelado por el usuario (0x%x).", rc);
+        return false;
+    }
+    out_ip = outbuf;
+    return true;
+}
+
+OpResult do_activate(const Config& cfg, SystemStatus& st, bool do_reboot) {
+    log_info(">>> Accion: ACTIVAR MODO SERVIDOR PRIVADO (reboot=%d) <<<", do_reboot ? 1 : 0);
+
+    std::string resolved_ip;
+    auto r_ip = resolve_server_ip(cfg, resolved_ip);
+    if (!r_ip.ok) return r_ip;
+
+    auto r_hosts = write_hosts_active(st.hosts_path, cfg, resolved_ip);
+    if (!r_hosts.ok) {
+        log_error("Abortando activacion: fallo escritura de hosts (%s). No se modificara exosphere.ini.",
+                  r_hosts.message.c_str());
+        return r_hosts;
+    }
+
+    int ssl_cnt = 0, brw_cnt = 0;
+    auto r_patch = install_all_patches(st.base_dir, cfg, ssl_cnt, brw_cnt);
+    if (!r_patch.ok) {
+        log_error("Fallo instalando parches SSL: %s", r_patch.message.c_str());
+        return r_patch;
+    }
+
+    auto brw_rep = inspect_and_autopatch_browser_dll(st.base_dir, cfg);
+    brw_cnt += brw_rep.nros_autopatched;
+
+    if (cfg.manage_exosphere) {
+        auto r_exo = set_blank_prodinfo_value(cfg.target_nand, 0);
+        if (!r_exo.ok) return r_exo;
+    }
+
+    if (cfg.enable_dns_mitm_debug_log) {
+        set_dns_debug_log_setting(true);
+    }
+
+    reload_dns_mitm_live();
+    refresh_status(cfg, st);
+
+    if (do_reboot) {
+        log_info("Reiniciando consola via spsmShutdown(true)...");
+        log_close();
+        svcSleepThread(500'000'000ULL);
+        Result rc = spsmShutdown(true);
+        if (R_FAILED(rc)) {
+            log_init(st.log_path);
+            log_error("spsmShutdown(true) fallo: 0x%x. Reinicia manualmente.", rc);
+            return {false, "Cambios aplicados pero fallo el reinicio. Reinicia manualmente."};
+        }
+    }
+
+    return {true, "Activado -> " + resolved_ip + " (" + std::to_string(ssl_cnt) + " SSL, " + std::to_string(brw_cnt) + " Brw, +" + std::to_string(brw_rep.nros_autopatched) + " auto)"};
+}
+
+OpResult do_deactivate(const Config& cfg, SystemStatus& st, bool do_reboot) {
+    log_info(">>> Accion: VOLVER A MODO OFFLINE SEGURO (reboot=%d) <<<", do_reboot ? 1 : 0);
+
+    if (cfg.manage_exosphere) {
+        auto r_exo = set_blank_prodinfo_value(cfg.target_nand, 1);
+        if (!r_exo.ok) return r_exo;
+    }
+
+    auto r_hosts = write_hosts_offline(st.hosts_path, cfg);
+    if (!r_hosts.ok) return r_hosts;
+
+    int ssl_rm = 0, brw_rm = 0;
+    remove_all_patches(ssl_rm, brw_rm);
+    set_dns_debug_log_setting(false);
+
+    reload_dns_mitm_live();
+    refresh_status(cfg, st);
+
+    if (do_reboot) {
+        log_info("Reiniciando consola a modo OFFLINE via spsmShutdown(true)...");
+        log_close();
+        svcSleepThread(500'000'000ULL);
+        Result rc = spsmShutdown(true);
+        if (R_FAILED(rc)) {
+            log_init(st.log_path);
+            log_error("spsmShutdown(true) fallo: 0x%x. Reinicia manualmente.", rc);
+            return {false, "Modo OFFLINE aplicado, reinicia manualmente."};
+        }
+    }
+
+    return {true, "Modo OFFLINE seguro aplicado (blank_prodinfo=1, parches eliminados)."};
+}
+
+} // namespace
+
+int main(int argc, char* argv[]) {
+    padConfigureInput(1, HidNpadStyleSet_NpadStandard);
+    PadState pad;
+    padInitializeDefault(&pad);
+    hidInitializeTouchScreen();
+
+    setsysInitialize();
+    splInitialize();
+    spsmInitialize();
+    nifmInitialize(NifmServiceType_User);
+    socketInitializeDefault();
+
+    SystemStatus st;
+    st.base_dir = extract_base_dir(argc > 0 ? argv[0] : nullptr);
+    st.config_path = join_path(st.base_dir, "config.json");
+    st.log_path = join_path(st.base_dir, "overture.log");
+
+    log_init(st.log_path);
+    log_info("argv[0] = '%s' -> base_dir = '%s'", (argc > 0 && argv[0]) ? argv[0] : "(null)", st.base_dir.c_str());
+
+    detect_system_info(st);
+
+    Config cfg;
+    auto load_res = load_config(st.base_dir, cfg);
+    refresh_status(cfg, st);
+    if (!st.ssl_build_id.empty()) {
+        log_info("[SSL] BuildID activo=%s -> parche .ips %s",
+                 st.ssl_build_id.c_str(),
+                 st.ssl_patch_matched ? "ENCONTRADO (OK)" : "NO ENCONTRADO (FALTA .ips PARA ESTE FW!)");
+    }
+    dump_dns_mitm_startup_log();
+
+    Gui gui;
+    if (!gui.init()) {
+        log_error("Fallo critico iniciando interfaz SDL2. Saliendo.");
+        log_close();
+        socketExit();
+        nifmExit();
+        spsmExit();
+        splExit();
+        setsysExit();
+        return 1;
+    }
+
+    UIState ui;
+    ui.toast_msg = load_res.message;
+    ui.toast_ok = load_res.ok;
+
+    bool dirty = true;
+    bool prev_touch = false;
+    int last_tx = 0, last_ty = 0;
+
+    auto execute_action = [&](UIAction act) -> bool {
+        switch (act) {
+            case UIAction::ExitApp:
+                return false;
+
+            case UIAction::ActivateReboot: {
+                gui.render_busy(cfg, st, ui, "Aplicando Red Privada y reiniciando...");
+                auto r = do_activate(cfg, st, true);
+                ui.toast_msg = r.message;
+                ui.toast_ok = r.ok;
+                ui.has_net_res = false;
+                dirty = true;
+                break;
+            }
+            case UIAction::OfflineReboot: {
+                gui.render_busy(cfg, st, ui, "Restaurando Modo Offline y reiniciando...");
+                auto r = do_deactivate(cfg, st, true);
+                ui.toast_msg = r.message;
+                ui.toast_ok = r.ok;
+                ui.has_net_res = false;
+                dirty = true;
+                break;
+            }
+            case UIAction::EditIP: {
+                std::string new_ip;
+                if (show_ip_keyboard(cfg.server_ip, new_ip)) {
+                    if (is_valid_ipv4(new_ip)) {
+                        cfg.server_ip = new_ip;
+                        auto sr = save_config(st.base_dir, cfg);
+                        ui.toast_msg = sr.ok ? ("IP guardada: " + new_ip + ". Ahora aplica y reinicia.") : sr.message;
+                        ui.toast_ok = sr.ok;
+                    } else {
+                        log_warn("Usuario introdujo IP invalida: '%s'", new_ip.c_str());
+                        ui.toast_msg = "IPv4 invalida: '" + new_ip + "'";
+                        ui.toast_ok = false;
+                    }
+                }
+                ui.has_net_res = false;
+                dirty = true;
+                break;
+            }
+            case UIAction::TestNetwork: {
+                gui.render_busy(cfg, st, ui, "Probando conexion con " + cfg.server_ip + "...");
+                ui.net_res = run_network_diagnostics(cfg);
+                ui.has_net_res = true;
+                ui.toast_ok = (ui.net_res.port80_ok && ui.net_res.port443_ok);
+                ui.toast_msg = ui.toast_ok ? "Servidor Go accesible en :80 y :443!"
+                                           : "Algun puerto fallo. Revisa IP/Firewall y overture.log.";
+                refresh_status(cfg, st);
+                dirty = true;
+                break;
+            }
+            case UIAction::ToggleDnsDebugLog: {
+                bool next = !st.dns_debug_log_enabled;
+                auto r = set_dns_debug_log_setting(next);
+                cfg.enable_dns_mitm_debug_log = next;
+                save_config(st.base_dir, cfg);
+                refresh_status(cfg, st);
+                ui.toast_msg = r.message;
+                ui.toast_ok = r.ok;
+                dirty = true;
+                break;
+            }
+            case UIAction::ReloadDnsLive: {
+                gui.render_busy(cfg, st, ui, "Recargando dns.mitm en caliente...");
+                auto r = reload_dns_mitm_live();
+                dump_dns_mitm_startup_log();
+                refresh_status(cfg, st);
+                ui.toast_msg = r.message;
+                ui.toast_ok = r.ok;
+                dirty = true;
+                break;
+            }
+            case UIAction::ApplyNoReboot: {
+                gui.render_busy(cfg, st, ui, "Aplicando configuracion sin reiniciar...");
+                auto r = do_activate(cfg, st, false);
+                ui.toast_msg = r.message;
+                ui.toast_ok = r.ok;
+                ui.view = UIView::Main;
+                ui.has_net_res = false;
+                dirty = true;
+                break;
+            }
+            case UIAction::CloseModal:
+                dirty = true;
+                break;
+            default:
+                break;
+        }
+        return true;
+    };
+
+    while (appletMainLoop()) {
+        if (dirty) {
+            gui.render(cfg, st, ui);
+            dirty = false;
+        }
+
+        padUpdate(&pad);
+        u64 kDown = padGetButtonsDown(&pad);
+
+        // Touchscreen tap detection (trigger on release for crisp mobile-like UX)
+        HidTouchScreenState touch{};
+        bool now_touch = (hidGetTouchScreenStates(&touch, 1) > 0 && touch.count > 0);
+        if (now_touch) {
+            last_tx = static_cast<int>(touch.touches[0].x);
+            last_ty = static_cast<int>(touch.touches[0].y);
+        } else if (prev_touch) {
+            UIAction tact = gui.handle_touch_tap(last_tx, last_ty, ui);
+            dirty = true;
+            if (!execute_action(tact)) break;
+        }
+        prev_touch = now_touch;
+
+        if (kDown & HidNpadButton_Plus) {
+            break;
+        }
+
+        if (ui.view == UIView::Main) {
+            if (kDown & (HidNpadButton_Up | HidNpadButton_StickLUp)) {
+                ui.main_sel = (ui.main_sel + 4) % 5;
+                dirty = true;
+            } else if (kDown & (HidNpadButton_Down | HidNpadButton_StickLDown)) {
+                ui.main_sel = (ui.main_sel + 1) % 5;
+                dirty = true;
+            } else if (kDown & HidNpadButton_X) {
+                if (!execute_action(UIAction::EditIP)) break;
+            } else if (kDown & HidNpadButton_Y) {
+                if (!execute_action(UIAction::TestNetwork)) break;
+            } else if (kDown & HidNpadButton_A) {
+                switch (ui.main_sel) {
+                    case 0: ui.view = UIView::ConfirmActivate; ui.confirm_sel = 0; dirty = true; break;
+                    case 1: ui.view = UIView::ConfirmOffline;  ui.confirm_sel = 0; dirty = true; break;
+                    case 2: if (!execute_action(UIAction::EditIP)) goto done; break;
+                    case 3: if (!execute_action(UIAction::TestNetwork)) goto done; break;
+                    case 4: ui.view = UIView::Advanced; ui.adv_sel = 0; dirty = true; break;
+                }
+            }
+        } else if (ui.view == UIView::ConfirmActivate || ui.view == UIView::ConfirmOffline) {
+            if (kDown & (HidNpadButton_Left | HidNpadButton_Right | HidNpadButton_StickLLeft | HidNpadButton_StickLRight)) {
+                ui.confirm_sel = 1 - ui.confirm_sel;
+                dirty = true;
+            } else if (kDown & HidNpadButton_B) {
+                ui.view = UIView::Main;
+                dirty = true;
+            } else if (kDown & HidNpadButton_A) {
+                bool is_act = (ui.view == UIView::ConfirmActivate);
+                ui.view = UIView::Main;
+                if (ui.confirm_sel == 0) {
+                    if (!execute_action(is_act ? UIAction::ActivateReboot : UIAction::OfflineReboot)) break;
+                } else {
+                    dirty = true;
+                }
+            }
+        } else if (ui.view == UIView::Advanced) {
+            if (kDown & (HidNpadButton_Up | HidNpadButton_StickLUp)) {
+                ui.adv_sel = (ui.adv_sel + 3) % 4;
+                dirty = true;
+            } else if (kDown & (HidNpadButton_Down | HidNpadButton_StickLDown)) {
+                ui.adv_sel = (ui.adv_sel + 1) % 4;
+                dirty = true;
+            } else if (kDown & HidNpadButton_B) {
+                ui.view = UIView::Main;
+                dirty = true;
+            } else if (kDown & HidNpadButton_A) {
+                switch (ui.adv_sel) {
+                    case 0: execute_action(UIAction::ToggleDnsDebugLog); break;
+                    case 1: execute_action(UIAction::ReloadDnsLive); break;
+                    case 2: execute_action(UIAction::ApplyNoReboot); break;
+                    case 3: ui.view = UIView::Main; dirty = true; break;
+                }
+            }
+        }
+
+        svcSleepThread(16'000'000ULL);
+    }
+
+done:
+    gui.shutdown();
+    log_close();
+    socketExit();
+    nifmExit();
+    spsmExit();
+    splExit();
+    setsysExit();
+    return 0;
+}

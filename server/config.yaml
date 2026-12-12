@@ -1,0 +1,35 @@
+server:
+  name: "OvertureNX - Red Privada"
+  # IP o dominio público/LAN que usarán tus amigos (y la Switch) para acceder al portal y servicios
+  public_host: "192.168.1.100"
+  # Dominio opcional para el portal web (ej: "mi-red.duckdns.org"); si se deja vacío, el portal responde en la IP directa
+  portal_domain: ""
+  http_addr: "0.0.0.0:80"
+  https_addr: "0.0.0.0:443"
+
+database:
+  path: "data/overture.db"
+
+certs:
+  dir: "certs"
+  # Lista adicional de IPs o hostnames que se incluirán en el certificado del Portal Web (SAN)
+  extra_sans:
+    - "127.0.0.1"
+    - "localhost"
+
+nncs:
+  enabled: true
+  primary_udp_addr: "0.0.0.0:10025"
+  secondary_udp_addr: "0.0.0.0:10125"
+  relay_udp_addr: "0.0.0.0:10200"
+
+logging:
+  file: "logs/server.log"
+  # verbose_http registra cabeceras y cuerpo completo de todas las peticiones de la Switch
+  verbose_http: true
+  # verbose_nex registra cada paquete PRUDPLite, ticket Kerberos y llamada RMC
+  verbose_nex: true
+  # verbose_nncs registra probes UDP NNCS y sesiones de relé
+  verbose_nncs: true
+
+titles_file: "data/titles.json"
