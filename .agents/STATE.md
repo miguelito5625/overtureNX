@@ -1,13 +1,13 @@
 # Estado del Proyecto — OvertureNX
 
-> Última actualización: 2026-12-12 (Frontend web y `LoginApplet` rediseñados íntegramente con la referencia visual oficial de **Themezer** documentada en `.agents/FRONTEND_DESIGN.md`; tests 100% PASS, `dist/server/overture-server.exe` recompilado `19.97 MB`, deadlock SQLite en `listFriendRequests` corregido y `server.log` limpiado. Por petición del usuario, **no agregar más entradas de historial de pruebas a este archivo de momento** para evitar que crezca.)
+> Última actualización: 2026-12-12 (Interfaz gráfica SDL2 del cliente homebrew `overture-nx.nro` rediseñada con pantalla principal limpia de interruptor líquido animado `Nintendo ↔ OvertureNX`, modal breve de confirmación y vista de Ajustes a pantalla completa con las 3 herramientas, manteniendo intacta toda la lógica de sistema/red/parches; compilado limpio sin warnings en `dist/switch/overture-nx/overture-nx.nro`. Por petición del usuario, **no agregar más entradas de historial de pruebas a este archivo de momento** para evitar que crezca.)
 
 ## Resumen de Fases (`plan.md`)
 
 | Fase | Estado | Compilado | Probado en Switch real | Notas |
 | --- | --- | --- | --- | --- |
 | **Fase 1:** Diseño `config.json` + parches `.ips` | Completada | N/A | Sí (`ssl` + `browser` 40-hex OK) | `LoginApplet`, OAuth, `dns.mitm` y `exosphere.ini` verificados en FW 23.0.1. |
-| **Fase 2:** Cliente Homebrew `.nro` (`overture-nx.nro`) | Completada (v1.2.1 GUI + Auto-fix 40-hex) | Sí (devkitA64 + SDL2) | Sí | Reversible 100% entre Modo Privado y Modo Offline. |
+| **Fase 2:** Cliente Homebrew `.nro` (`overture-nx.nro`) | Completada (v1.2.1 Liquid Switch GUI + Auto-fix 40-hex) | Sí (devkitA64 + SDL2, 0 warnings) | Pendiente probar nueva GUI en Switch | Reversible 100% entre Modo Privado y Modo Offline; pantalla principal líquida + modal breve + Ajustes pantalla completa. |
 | **Fase 3:** Infraestructura Go (`:80`, `:443` SNI, SQLite, Certs, Stubs) | Completada + Tests PASS | Sí (`19.85 MB`) | Sí | HTTP `:80` (CTest + Portal directo sin error SSL), `:443` SNI (`tls.NoClientCert` global), `BVC -> 404`, `BCAT -> 200`. |
 | **Fase 4:** Portal Web, Accounts OAuth, DAuth/AAuth/Dragons, BAAS + Presencia | **Completada y VERIFICADA** | Sí | **Sí** | Login Web Applet, vínculo de perfil, `nnFriends` (`/friends`, `/blocks`), `capi.op2`, y presencia en vivo `PLAYING` en `http://localhost/friends` verificados. |
 | **Fase 5:** Motor NEX (PRUDPLite WSS), NNCS UDP + Relé, MK8D | **Auth + Secure + Utility + Ranking VERIFICADOS en MK8D 1J** | Sí | **Sí (MK8D Internet 1J OK)** | Falta solo prueba multijugador real entre 2 consolas (`MatchMakeExtension 0x6D` + `NATTraversal 0x03` + NNCS/P2P). |

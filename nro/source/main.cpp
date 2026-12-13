@@ -234,6 +234,8 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
+    gui.sync_mode_immediate(st.active_mode);
+
     UIState ui;
     ui.toast_msg = load_res.message;
     ui.toast_ok = load_res.ok;
@@ -241,6 +243,7 @@ int main(int argc, char* argv[]) {
     bool dirty = true;
     bool prev_touch = false;
     int last_tx = 0, last_ty = 0;
+    Uint32 last_ticks = SDL_GetTicks();
 
     auto execute_action = [&](UIAction act) -> bool {
         switch (act) {
@@ -248,6 +251,7 @@ int main(int argc, char* argv[]) {
                 return false;
 
             case UIAction::ActivateReboot: {
+                gui.trigger_slosh();
                 gui.render_busy(cfg, st, ui, "Aplicando Red Privada y reiniciando...");
                 auto r = do_activate(cfg, st, true);
                 ui.toast_msg = r.message;
@@ -257,6 +261,7 @@ int main(int argc, char* argv[]) {
                 break;
             }
             case UIAction::OfflineReboot: {
+                gui.trigger_slosh();
                 gui.render_busy(cfg, st, ui, "Restaurando Modo Offline y reiniciando...");
                 auto r = do_deactivate(cfg, st, true);
                 ui.toast_msg = r.message;
@@ -320,11 +325,14 @@ int main(int argc, char* argv[]) {
                 auto r = do_activate(cfg, st, false);
                 ui.toast_msg = r.message;
                 ui.toast_ok = r.ok;
-                ui.view = UIView::Main;
+                ui.view = UIView::Settings;
                 ui.has_net_res = false;
                 dirty = true;
                 break;
             }
+            case UIAction::OpenSettings:
+            case UIAction::CloseSettings:
+            case UIAction::OpenAdvanced:
             case UIAction::CloseModal:
                 dirty = true;
                 break;
@@ -335,9 +343,22 @@ int main(int argc, char* argv[]) {
     };
 
     while (appletMainLoop()) {
+        Uint32 now_ticks = SDL_GetTicks();
+        float dt = static_cast<float>(now_ticks - last_ticks) / 1000.0f;
+        last_ticks = now_ticks;
+
+        const bool animate_view =
+            (ui.view == UIView::Main || ui.view == UIView::ConfirmActivate || ui.view == UIView::ConfirmOffline);
+        if (animate_view) {
+            gui.update_animation(dt, st.active_mode);
+            dirty = true;
+        }
+
+        bool rendered = false;
         if (dirty) {
             gui.render(cfg, st, ui);
             dirty = false;
+            rendered = true;
         }
 
         padUpdate(&pad);
@@ -350,7 +371,7 @@ int main(int argc, char* argv[]) {
             last_tx = static_cast<int>(touch.touches[0].x);
             last_ty = static_cast<int>(touch.touches[0].y);
         } else if (prev_touch) {
-            UIAction tact = gui.handle_touch_tap(last_tx, last_ty, ui);
+            UIAction tact = gui.handle_touch_tap(last_tx, last_ty, st, ui);
             dirty = true;
             if (!execute_action(tact)) break;
         }
@@ -361,24 +382,53 @@ int main(int argc, char* argv[]) {
         }
 
         if (ui.view == UIView::Main) {
-            if (kDown & (HidNpadButton_Up | HidNpadButton_StickLUp)) {
-                ui.main_sel = (ui.main_sel + 4) % 5;
+            if (kDown & (HidNpadButton_Left | HidNpadButton_StickLLeft)) {
+                ui.main_focus = 0;
+                if (st.active_mode) {
+                    ui.view = UIView::ConfirmOffline;
+                    ui.confirm_sel = 1;
+                } else {
+                    gui.trigger_slosh();
+                }
+                dirty = true;
+            } else if (kDown & (HidNpadButton_Right | HidNpadButton_StickLRight)) {
+                ui.main_focus = 0;
+                if (!st.active_mode) {
+                    ui.view = UIView::ConfirmActivate;
+                    ui.confirm_sel = 1;
+                } else {
+                    gui.trigger_slosh();
+                }
+                dirty = true;
+            } else if (kDown & (HidNpadButton_Up | HidNpadButton_StickLUp)) {
+                ui.main_focus = 1;
                 dirty = true;
             } else if (kDown & (HidNpadButton_Down | HidNpadButton_StickLDown)) {
-                ui.main_sel = (ui.main_sel + 1) % 5;
+                ui.main_focus = 0;
+                dirty = true;
+            } else if (kDown & (HidNpadButton_Minus | HidNpadButton_R | HidNpadButton_ZR)) {
+                ui.main_focus = 0;
+                ui.view = UIView::Settings;
                 dirty = true;
             } else if (kDown & HidNpadButton_X) {
+                ui.main_focus = 0;
+                ui.view = UIView::Settings;
+                ui.settings_sel = 0;
                 if (!execute_action(UIAction::EditIP)) break;
             } else if (kDown & HidNpadButton_Y) {
+                ui.main_focus = 0;
+                ui.view = UIView::Settings;
+                ui.settings_sel = 1;
                 if (!execute_action(UIAction::TestNetwork)) break;
             } else if (kDown & HidNpadButton_A) {
-                switch (ui.main_sel) {
-                    case 0: ui.view = UIView::ConfirmActivate; ui.confirm_sel = 0; dirty = true; break;
-                    case 1: ui.view = UIView::ConfirmOffline;  ui.confirm_sel = 0; dirty = true; break;
-                    case 2: if (!execute_action(UIAction::EditIP)) goto done; break;
-                    case 3: if (!execute_action(UIAction::TestNetwork)) goto done; break;
-                    case 4: ui.view = UIView::Advanced; ui.adv_sel = 0; dirty = true; break;
+                if (ui.main_focus == 1) {
+                    ui.main_focus = 0;
+                    ui.view = UIView::Settings;
+                } else {
+                    ui.view = st.active_mode ? UIView::ConfirmOffline : UIView::ConfirmActivate;
+                    ui.confirm_sel = 1;
                 }
+                dirty = true;
             }
         } else if (ui.view == UIView::ConfirmActivate || ui.view == UIView::ConfirmOffline) {
             if (kDown & (HidNpadButton_Left | HidNpadButton_Right | HidNpadButton_StickLLeft | HidNpadButton_StickLRight)) {
@@ -390,10 +440,33 @@ int main(int argc, char* argv[]) {
             } else if (kDown & HidNpadButton_A) {
                 bool is_act = (ui.view == UIView::ConfirmActivate);
                 ui.view = UIView::Main;
-                if (ui.confirm_sel == 0) {
+                if (ui.confirm_sel == 1) {
                     if (!execute_action(is_act ? UIAction::ActivateReboot : UIAction::OfflineReboot)) break;
                 } else {
                     dirty = true;
+                }
+            }
+        } else if (ui.view == UIView::Settings) {
+            if (kDown & (HidNpadButton_Up | HidNpadButton_StickLUp)) {
+                ui.settings_sel = (ui.settings_sel + 2) % 3;
+                dirty = true;
+            } else if (kDown & (HidNpadButton_Down | HidNpadButton_StickLDown)) {
+                ui.settings_sel = (ui.settings_sel + 1) % 3;
+                dirty = true;
+            } else if (kDown & (HidNpadButton_B | HidNpadButton_Minus)) {
+                ui.view = UIView::Main;
+                dirty = true;
+            } else if (kDown & HidNpadButton_X) {
+                ui.settings_sel = 0;
+                if (!execute_action(UIAction::EditIP)) break;
+            } else if (kDown & HidNpadButton_Y) {
+                ui.settings_sel = 1;
+                if (!execute_action(UIAction::TestNetwork)) break;
+            } else if (kDown & HidNpadButton_A) {
+                switch (ui.settings_sel) {
+                    case 0: if (!execute_action(UIAction::EditIP)) goto done; break;
+                    case 1: if (!execute_action(UIAction::TestNetwork)) goto done; break;
+                    case 2: ui.view = UIView::Advanced; ui.adv_sel = 0; dirty = true; break;
                 }
             }
         } else if (ui.view == UIView::Advanced) {
@@ -404,19 +477,21 @@ int main(int argc, char* argv[]) {
                 ui.adv_sel = (ui.adv_sel + 1) % 4;
                 dirty = true;
             } else if (kDown & HidNpadButton_B) {
-                ui.view = UIView::Main;
+                ui.view = UIView::Settings;
                 dirty = true;
             } else if (kDown & HidNpadButton_A) {
                 switch (ui.adv_sel) {
                     case 0: execute_action(UIAction::ToggleDnsDebugLog); break;
                     case 1: execute_action(UIAction::ReloadDnsLive); break;
                     case 2: execute_action(UIAction::ApplyNoReboot); break;
-                    case 3: ui.view = UIView::Main; dirty = true; break;
+                    case 3: ui.view = UIView::Settings; dirty = true; break;
                 }
             }
         }
 
-        svcSleepThread(16'000'000ULL);
+        if (!rendered || !gui.is_vsync_enabled()) {
+            svcSleepThread(16'000'000ULL);
+        }
     }
 
 done:
