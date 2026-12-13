@@ -27,8 +27,8 @@
           </div>
 
           <div class="tz-auth-tabs" role="tablist">
-            <a href="/login" class="{{if ne .Mode "register"}}is-active{{end}}" role="tab" aria-selected="{{if ne .Mode "register"}}true{{else}}false{{end}}">Iniciar sesión</a>
-            <a href="/register" class="{{if eq .Mode "register"}}is-active{{end}}" role="tab" aria-selected="{{if eq .Mode "register"}}true{{else}}false{{end}}">Crear cuenta</a>
+            <a href="/login{{if .Next}}?next={{.Next}}{{end}}" class="{{if ne .Mode "register"}}is-active{{end}}" role="tab" aria-selected="{{if ne .Mode "register"}}true{{else}}false{{end}}">Iniciar sesión</a>
+            <a href="/register{{if .Next}}?next={{.Next}}{{end}}" class="{{if eq .Mode "register"}}is-active{{end}}" role="tab" aria-selected="{{if eq .Mode "register"}}true{{else}}false{{end}}">Crear cuenta</a>
           </div>
 
           {{if .ErrorMsg}}
@@ -40,6 +40,7 @@
 
           {{if eq .Mode "register"}}
           <form method="POST" action="/register">
+            {{if .Next}}<input type="hidden" name="next" value="{{.Next}}">{{end}}
             <div class="tz-field">
               <label class="tz-label" for="username">Usuario</label>
               <input id="username" class="tz-input" name="username" required minlength="3" placeholder="ej: mario" autocomplete="username">
@@ -71,6 +72,7 @@
           </div>
           {{else}}
           <form method="POST" action="/login">
+            {{if .Next}}<input type="hidden" name="next" value="{{.Next}}">{{end}}
             <div class="tz-field">
               <label class="tz-label" for="login">Usuario o correo electrónico</label>
               <input id="login" class="tz-input" name="login" required placeholder="tu@correo.com o usuario" autocomplete="username">

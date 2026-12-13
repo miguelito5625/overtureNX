@@ -2,8 +2,10 @@ package db
 
 import (
 	"crypto/rand"
+	"crypto/subtle"
 	"database/sql"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"math/big"
 	"os"
@@ -87,7 +89,54 @@ type FriendRequest struct {
 	ToUser     *User  `json:"to_user,omitempty"`
 }
 
-const DefaultPresenceTTL = 2 * time.Minute
+const (
+	DefaultPresenceTTL = 2 * time.Minute
+	DefaultQRLoginTTL  = 5 * time.Minute
+
+	QRStatusPending    = "pending"
+	QRStatusScanned    = "scanned"
+	QRStatusAuthorized = "authorized"
+	QRStatusCompleted  = "completed"
+	QRStatusDenied     = "denied"
+	QRStatusExpired    = "expired"
+)
+
+var (
+	ErrQRNotFound      = errors.New("qr session not found")
+	ErrQRInvalidSecret = errors.New("invalid qr console secret")
+	ErrQRExpired       = errors.New("qr session expired")
+	ErrQRInvalidState  = errors.New("qr session not in expected state")
+)
+
+type QRLoginParams struct {
+	ClientID      string
+	RedirectURI   string
+	ResponseType  string
+	CodeChallenge string
+	Scope         string
+	State         string
+	Nonce         string
+}
+
+type QRLoginSession struct {
+	ID            string
+	ConsoleSecret string
+	UserCode      string
+	Status        string
+	UserID        sql.NullInt64
+	ClientID      string
+	RedirectURI   string
+	ResponseType  string
+	CodeChallenge string
+	Scope         string
+	State         string
+	Nonce         string
+	CreatedAt     int64
+	ExpiresAt     int64
+	ScannedAt     int64
+	AuthorizedAt  int64
+	CompletedAt   int64
+}
 
 type Store struct {
 	sqlDB *sql.DB
@@ -208,6 +257,35 @@ CREATE TABLE IF NOT EXISTS presence (
 	room_id INTEGER NOT NULL DEFAULT 0,
 	room_info TEXT NOT NULL DEFAULT '',
 	last_seen INTEGER NOT NULL DEFAULT 0,
+	FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS portal_sessions (
+	token TEXT PRIMARY KEY,
+	user_id INTEGER NOT NULL,
+	expires_at INTEGER NOT NULL,
+	created_at INTEGER NOT NULL,
+	FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS qr_login_sessions (
+	id TEXT PRIMARY KEY,
+	console_secret TEXT NOT NULL,
+	user_code TEXT NOT NULL,
+	status TEXT NOT NULL DEFAULT 'pending',
+	user_id INTEGER,
+	client_id TEXT NOT NULL,
+	redirect_uri TEXT NOT NULL,
+	response_type TEXT NOT NULL DEFAULT 'code',
+	code_challenge TEXT NOT NULL DEFAULT '',
+	scope TEXT NOT NULL DEFAULT '',
+	state TEXT NOT NULL DEFAULT '',
+	nonce TEXT NOT NULL DEFAULT '',
+	created_at INTEGER NOT NULL,
+	expires_at INTEGER NOT NULL,
+	scanned_at INTEGER NOT NULL DEFAULT 0,
+	authorized_at INTEGER NOT NULL DEFAULT 0,
+	completed_at INTEGER NOT NULL DEFAULT 0,
 	FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
 );
 `
@@ -926,4 +1004,274 @@ func (s *Store) broadcastPresence(p Presence) {
 		}
 	}
 	s.mu.Unlock()
+}
+
+// Persistent Portal Web Sessions
+
+func (s *Store) SavePortalSession(token string, userID int64, ttl time.Duration) error {
+	now := time.Now().Unix()
+	if ttl <= 0 {
+		ttl = 7 * 24 * time.Hour
+	}
+	_, _ = s.sqlDB.Exec(`DELETE FROM portal_sessions WHERE expires_at < ?`, now)
+	_, err := s.sqlDB.Exec(
+		`INSERT OR REPLACE INTO portal_sessions (token, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)`,
+		token, userID, now+int64(ttl.Seconds()), now,
+	)
+	return err
+}
+
+func (s *Store) GetPortalSessionUserID(token string) (int64, bool) {
+	if token == "" {
+		return 0, false
+	}
+	var uid, exp int64
+	err := s.sqlDB.QueryRow(`SELECT user_id, expires_at FROM portal_sessions WHERE token=?`, token).Scan(&uid, &exp)
+	if err != nil {
+		return 0, false
+	}
+	if time.Now().Unix() > exp {
+		_, _ = s.sqlDB.Exec(`DELETE FROM portal_sessions WHERE token=?`, token)
+		return 0, false
+	}
+	return uid, true
+}
+
+func (s *Store) DeletePortalSession(token string) error {
+	if token == "" {
+		return nil
+	}
+	_, err := s.sqlDB.Exec(`DELETE FROM portal_sessions WHERE token=?`, token)
+	return err
+}
+
+// QR Login Sessions (Console LoginApplet <-> Mobile Browser)
+
+func GenerateQRUserCode() string {
+	// Unambiguous uppercase characters (no 0/O/1/I)
+	const alphabet = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
+	max := big.NewInt(int64(len(alphabet)))
+	raw := make([]byte, 8)
+	for i := range raw {
+		n, _ := rand.Int(rand.Reader, max)
+		raw[i] = alphabet[n.Int64()]
+	}
+	return string(raw[:4]) + "-" + string(raw[4:])
+}
+
+func (s *Store) CreateQRLoginSession(p QRLoginParams, ttl time.Duration) (*QRLoginSession, error) {
+	if ttl <= 0 {
+		ttl = DefaultQRLoginTTL
+	}
+	if p.ClientID == "" {
+		p.ClientID = "6ffd70c434d303c8"
+	}
+	if p.RedirectURI == "" {
+		p.RedirectURI = "nintendo://account.nx.sys"
+	}
+	if p.ResponseType == "" {
+		p.ResponseType = "code"
+	}
+
+	now := time.Now().Unix()
+	// Prune stale QR rows older than 1 hour to keep SQLite tidy
+	_, _ = s.sqlDB.Exec(`DELETE FROM qr_login_sessions WHERE expires_at < ?`, now-3600)
+
+	sess := &QRLoginSession{
+		ID:            RandomHex(32),
+		ConsoleSecret: RandomHex(32),
+		UserCode:      GenerateQRUserCode(),
+		Status:        QRStatusPending,
+		ClientID:      p.ClientID,
+		RedirectURI:   p.RedirectURI,
+		ResponseType:  p.ResponseType,
+		CodeChallenge: p.CodeChallenge,
+		Scope:         p.Scope,
+		State:         p.State,
+		Nonce:         p.Nonce,
+		CreatedAt:     now,
+		ExpiresAt:     now + int64(ttl.Seconds()),
+	}
+	if sess.ExpiresAt <= now {
+		sess.ExpiresAt = now + 1
+	}
+
+	_, err := s.sqlDB.Exec(`
+		INSERT INTO qr_login_sessions
+		(id, console_secret, user_code, status, client_id, redirect_uri, response_type, code_challenge, scope, state, nonce, created_at, expires_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		sess.ID, sess.ConsoleSecret, sess.UserCode, sess.Status,
+		sess.ClientID, sess.RedirectURI, sess.ResponseType, sess.CodeChallenge, sess.Scope, sess.State, sess.Nonce,
+		sess.CreatedAt, sess.ExpiresAt,
+	)
+	if err != nil {
+		return nil, err
+	}
+	return sess, nil
+}
+
+func scanQRLoginSession(row interface{ Scan(...any) error }) (*QRLoginSession, error) {
+	var q QRLoginSession
+	err := row.Scan(
+		&q.ID, &q.ConsoleSecret, &q.UserCode, &q.Status, &q.UserID,
+		&q.ClientID, &q.RedirectURI, &q.ResponseType, &q.CodeChallenge, &q.Scope, &q.State, &q.Nonce,
+		&q.CreatedAt, &q.ExpiresAt, &q.ScannedAt, &q.AuthorizedAt, &q.CompletedAt,
+	)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, ErrQRNotFound
+		}
+		return nil, err
+	}
+	return &q, nil
+}
+
+const qrCols = `id, console_secret, user_code, status, user_id, client_id, redirect_uri, response_type, code_challenge, scope, state, nonce, created_at, expires_at, scanned_at, authorized_at, completed_at`
+
+func (s *Store) GetQRLoginSession(id string) (*QRLoginSession, error) {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return nil, ErrQRNotFound
+	}
+	q, err := scanQRLoginSession(s.sqlDB.QueryRow(`SELECT `+qrCols+` FROM qr_login_sessions WHERE id=?`, id))
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now().Unix()
+	if now >= q.ExpiresAt && (q.Status == QRStatusPending || q.Status == QRStatusScanned || q.Status == QRStatusAuthorized) {
+		_, _ = s.sqlDB.Exec(`UPDATE qr_login_sessions SET status=? WHERE id=? AND status IN (?,?,?)`,
+			QRStatusExpired, q.ID, QRStatusPending, QRStatusScanned, QRStatusAuthorized)
+		q.Status = QRStatusExpired
+	}
+	return q, nil
+}
+
+func (s *Store) VerifyQRConsoleSecret(q *QRLoginSession, secret string) bool {
+	if q == nil || secret == "" || len(q.ConsoleSecret) != len(secret) {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(q.ConsoleSecret), []byte(secret)) == 1
+}
+
+func (s *Store) MarkQRSessionScanned(id string) (*QRLoginSession, error) {
+	now := time.Now().Unix()
+	_, _ = s.sqlDB.Exec(`
+		UPDATE qr_login_sessions
+		SET status=?, scanned_at=?
+		WHERE id=? AND status=? AND expires_at > ?`,
+		QRStatusScanned, now, strings.TrimSpace(id), QRStatusPending, now)
+	return s.GetQRLoginSession(id)
+}
+
+func (s *Store) AuthorizeQRSession(id string, userID int64) (*QRLoginSession, error) {
+	q, err := s.GetQRLoginSession(id)
+	if err != nil {
+		return nil, err
+	}
+	if q.Status == QRStatusExpired {
+		return q, ErrQRExpired
+	}
+	now := time.Now().Unix()
+	res, err := s.sqlDB.Exec(`
+		UPDATE qr_login_sessions
+		SET status=?, user_id=?, authorized_at=?
+		WHERE id=? AND status IN (?,?) AND expires_at > ?`,
+		QRStatusAuthorized, userID, now, q.ID, QRStatusPending, QRStatusScanned, now)
+	if err != nil {
+		return nil, err
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		latest, _ := s.GetQRLoginSession(q.ID)
+		if latest != nil && latest.Status == QRStatusExpired {
+			return latest, ErrQRExpired
+		}
+		return latest, ErrQRInvalidState
+	}
+	return s.GetQRLoginSession(q.ID)
+}
+
+func (s *Store) DenyQRSession(id string) error {
+	q, err := s.GetQRLoginSession(id)
+	if err != nil {
+		return err
+	}
+	if q.Status == QRStatusExpired {
+		return ErrQRExpired
+	}
+	now := time.Now().Unix()
+	res, err := s.sqlDB.Exec(`
+		UPDATE qr_login_sessions
+		SET status=?
+		WHERE id=? AND status IN (?,?) AND expires_at > ?`,
+		QRStatusDenied, q.ID, QRStatusPending, QRStatusScanned, now)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrQRInvalidState
+	}
+	return nil
+}
+
+func (s *Store) CancelQRSessionByConsole(id, consoleSecret string) error {
+	q, err := s.GetQRLoginSession(id)
+	if err != nil {
+		return err
+	}
+	if !s.VerifyQRConsoleSecret(q, consoleSecret) {
+		return ErrQRInvalidSecret
+	}
+	_, err = s.sqlDB.Exec(`
+		UPDATE qr_login_sessions
+		SET status=?
+		WHERE id=? AND status IN (?,?,?)`,
+		QRStatusExpired, q.ID, QRStatusPending, QRStatusScanned, QRStatusAuthorized)
+	return err
+}
+
+// ConsumeAuthorizedQRSession atomically marks an authorized QR session as completed
+// (single-use) after verifying console_secret and expiration, and returns the session + user.
+func (s *Store) ConsumeAuthorizedQRSession(id, consoleSecret string) (*QRLoginSession, *User, error) {
+	q, err := s.GetQRLoginSession(id)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !s.VerifyQRConsoleSecret(q, consoleSecret) {
+		return nil, nil, ErrQRInvalidSecret
+	}
+	if q.Status == QRStatusExpired {
+		return nil, nil, ErrQRExpired
+	}
+	if q.Status != QRStatusAuthorized || !q.UserID.Valid {
+		return nil, nil, ErrQRInvalidState
+	}
+
+	now := time.Now().Unix()
+	res, err := s.sqlDB.Exec(`
+		UPDATE qr_login_sessions
+		SET status=?, completed_at=?
+		WHERE id=? AND status=? AND expires_at > ?`,
+		QRStatusCompleted, now, q.ID, QRStatusAuthorized, now)
+	if err != nil {
+		return nil, nil, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return nil, nil, ErrQRInvalidState
+	}
+
+	u, err := s.GetUserByID(q.UserID.Int64)
+	if err != nil {
+		return nil, nil, err
+	}
+	q.Status = QRStatusCompleted
+	q.CompletedAt = now
+	return q, u, nil
+}
+
+// ExpireQRSessionNow marks a QR session as expired immediately (useful for testing/admin).
+func (s *Store) ExpireQRSessionNow(id string) error {
+	_, err := s.sqlDB.Exec(`UPDATE qr_login_sessions SET status=?, expires_at=? WHERE id=?`,
+		QRStatusExpired, time.Now().Unix()-1, strings.TrimSpace(id))
+	return err
 }

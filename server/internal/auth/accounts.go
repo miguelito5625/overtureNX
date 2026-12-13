@@ -4,13 +4,16 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html/template"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
 
+	qrcode "github.com/skip2/go-qrcode"
 	"overture-nx/server/internal/certs"
 	"overture-nx/server/internal/config"
 	"overture-nx/server/internal/db"
@@ -38,14 +41,18 @@ func (h *AccountsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		} else {
 			h.handleAuthorizeGet(w, r, "")
 		}
+	case path == "/connect/1.0.0/qr/create":
+		h.handleQRCreate(w, r)
+	case path == "/connect/1.0.0/qr/status":
+		h.handleQRStatus(w, r)
 	case path == "/connect/1.0.0/api/token" || path == "/connect/1.0.0/api/session_token":
 		h.handleToken(w, r)
 	case path == "/2.0.0/users/me" || path == "/1.0.0/users/me":
 		h.handleUsersMe(w, r)
 	case strings.Contains(path, "/qrcode_param"):
 		writeJSON(w, http.StatusOK, map[string]any{
-			"url":       fmt.Sprintf("https://%s/register", h.cfg.Server.PublicHost),
-			"expiresIn": 600,
+			"url":       h.portalBaseURL() + "/login",
+			"expiresIn": int(db.DefaultQRLoginTTL.Seconds()),
 		})
 	case path == "/connect/1.0.0/authorize/supervisor_consent":
 		h.handleAuthorizeGet(w, r, "")
@@ -70,8 +77,7 @@ type authorizeView struct {
 	State         string
 	CodeChallenge string
 	Nonce         string
-	Mode          string
-	SwitchURL     string
+	InitialTab    string
 	ErrorMsg      string
 	PortalURL     string
 }
@@ -81,14 +87,14 @@ var switchLoginTpl = template.Must(template.New("switch_login").Parse(`<!DOCTYPE
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{{.ServerName}} - Vincular Cuenta</title>
+<title>{{.ServerName}} - Iniciar sesión</title>
 <style>
   :root { color-scheme: dark; }
   * { box-sizing: border-box; }
   body {
     margin: 0;
     min-height: 100vh;
-    padding: 20px 16px;
+    padding: 18px 16px;
     background-color: #0c0a09;
     background-image:
       url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='24' viewBox='0 0 40 24'%3E%3Cpath d='M0 16 L20 4 L40 16 L40 22 L20 10 L0 22 Z' fill='%23ffffff' fill-opacity='0.045'/%3E%3C/svg%3E"),
@@ -104,11 +110,11 @@ var switchLoginTpl = template.Must(template.New("switch_login").Parse(`<!DOCTYPE
   }
   .top-pill {
     width: 100%;
-    max-width: 520px;
-    margin-bottom: 14px;
-    padding: 10px 16px;
+    max-width: 680px;
+    margin-bottom: 12px;
+    padding: 9px 16px;
     border-radius: 999px;
-    background: rgba(12, 10, 9, 0.58);
+    background: rgba(12, 10, 9, 0.62);
     border: 1px solid rgba(68, 64, 60, 0.62);
     display: flex;
     align-items: center;
@@ -142,11 +148,11 @@ var switchLoginTpl = template.Must(template.New("switch_login").Parse(`<!DOCTYPE
   }
   .card {
     width: 100%;
-    max-width: 520px;
-    background: rgba(12, 10, 9, 0.66);
+    max-width: 680px;
+    background: rgba(12, 10, 9, 0.68);
     border: 1px solid rgba(68, 64, 60, 0.68);
     border-radius: 24px;
-    padding: 26px 24px 22px;
+    padding: 22px 24px 20px;
     box-shadow: 0 20px 40px rgba(0, 0, 0, 0.55);
     position: relative;
     overflow: hidden;
@@ -157,42 +163,65 @@ var switchLoginTpl = template.Must(template.New("switch_login").Parse(`<!DOCTYPE
     height: 3px;
     background: linear-gradient(90deg, #ff00ce 0%, #00d079 100%);
   }
+  .card-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 14px;
+    margin-bottom: 14px;
+    flex-wrap: wrap;
+  }
   h1 {
-    margin: 0 0 6px 0;
-    font-size: 24px;
+    margin: 0 0 4px 0;
+    font-size: 23px;
     font-weight: 900;
     letter-spacing: -0.02em;
     color: #ffffff;
   }
   .sub {
     color: #a8a29e;
-    font-size: 14px;
-    margin-bottom: 18px;
+    font-size: 13.5px;
+    margin: 0;
     line-height: 1.45;
   }
   .tabs {
     display: flex;
     gap: 6px;
     padding: 4px;
-    margin-bottom: 18px;
+    margin-bottom: 16px;
     border-radius: 14px;
-    background: rgba(12, 10, 9, 0.72);
+    background: rgba(12, 10, 9, 0.78);
     border: 1px solid rgba(68, 64, 60, 0.58);
   }
-  .tab {
+  .tab-btn {
     flex: 1;
-    text-align: center;
-    padding: 10px 12px;
+    margin: 0;
+    height: 42px;
+    padding: 0 14px;
+    border: 1px solid transparent;
     border-radius: 10px;
+    background: transparent;
+    color: #a8a29e;
     font-size: 14px;
     font-weight: 700;
-    color: #a8a29e;
-    text-decoration: none;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
   }
-  .tab.active {
+  .tab-btn:hover, .tab-btn:focus {
+    color: #ffffff;
+    background: rgba(41, 37, 36, 0.65);
+    outline: none;
+  }
+  .tab-btn.active {
     background: #172554;
+    border-color: rgba(96, 165, 250, 0.32);
     color: #60a5fa;
   }
+  .panel { display: none; }
+  .panel.active { display: block; }
   .err {
     background: rgba(69, 10, 10, 0.85);
     border: 1px solid rgba(239, 68, 68, 0.55);
@@ -207,7 +236,7 @@ var switchLoginTpl = template.Must(template.New("switch_login").Parse(`<!DOCTYPE
     display: block;
     font-size: 13px;
     font-weight: 700;
-    margin: 12px 0 6px 0;
+    margin: 10px 0 6px 0;
     color: #e7e5e4;
   }
   input[type=text], input[type=email], input[type=password] {
@@ -217,7 +246,7 @@ var switchLoginTpl = template.Must(template.New("switch_login").Parse(`<!DOCTYPE
     font-size: 16px;
     border-radius: 14px;
     border: 1px solid rgba(68, 64, 60, 0.75);
-    background: rgba(12, 10, 9, 0.78);
+    background: rgba(12, 10, 9, 0.8);
     color: #ffffff;
     outline: none;
   }
@@ -225,9 +254,9 @@ var switchLoginTpl = template.Must(template.New("switch_login").Parse(`<!DOCTYPE
     border-color: #0ab379;
     box-shadow: 0 0 0 2px rgba(10, 179, 121, 0.35);
   }
-  button {
+  .btn-primary {
     width: 100%;
-    margin-top: 18px;
+    margin-top: 16px;
     height: 48px;
     font-size: 16px;
     font-weight: 800;
@@ -236,30 +265,244 @@ var switchLoginTpl = template.Must(template.New("switch_login").Parse(`<!DOCTYPE
     background: #0ab379;
     color: #041f15;
     cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
   }
-  button:hover, button:focus {
+  .btn-primary:hover, .btn-primary:focus {
     background: #2fd898;
+    outline: none;
+    box-shadow: 0 0 0 2px rgba(47, 216, 152, 0.4);
   }
-  .alt {
-    display: block;
-    text-align: center;
-    margin-top: 12px;
-    padding: 12px;
+  .btn-secondary {
+    width: 100%;
+    margin-top: 10px;
+    height: 46px;
+    font-size: 14.5px;
+    font-weight: 700;
     border-radius: 14px;
-    border: 1px solid rgba(68, 64, 60, 0.68);
-    background: rgba(28, 25, 23, 0.65);
+    border: 1px solid rgba(68, 64, 60, 0.75);
+    background: rgba(28, 25, 23, 0.78);
     color: #2fd898;
-    text-decoration: none;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+  }
+  .btn-secondary:hover, .btn-secondary:focus {
+    border-color: #0ab379;
+    background: rgba(1, 45, 34, 0.58);
+    color: #ffffff;
+    outline: none;
+  }
+  .btn-ghost {
+    height: 44px;
+    padding: 0 14px;
     font-size: 14px;
     font-weight: 700;
+    border-radius: 14px;
+    border: 1px solid rgba(68, 64, 60, 0.75);
+    background: rgba(28, 25, 23, 0.72);
+    color: #e7e5e4;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+  }
+  .btn-ghost:hover, .btn-ghost:focus {
+    border-color: #2fd898;
+    color: #ffffff;
+    outline: none;
+  }
+  .qr-grid {
+    display: flex;
+    align-items: stretch;
+    gap: 20px;
+  }
+  .qr-left {
+    flex: 0 0 226px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+  }
+  .qr-frame {
+    width: 218px;
+    height: 218px;
+    padding: 10px;
+    border-radius: 18px;
+    background: #ffffff;
+    border: 2px solid rgba(47, 216, 152, 0.55);
+    box-shadow: 0 12px 28px rgba(0, 0, 0, 0.45);
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+  }
+  .qr-frame.is-dim svg {
+    opacity: 0.16;
+  }
+  .qr-svg-wrap {
+    width: 100%;
+    height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .qr-svg-wrap svg {
+    width: 100%;
+    height: 100%;
+    display: block;
+  }
+  .qr-overlay {
+    position: absolute;
+    top: 0; right: 0; bottom: 0; left: 0;
+    background: rgba(12, 10, 9, 0.84);
+    color: #ffffff;
+    display: none;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    padding: 14px;
+    gap: 8px;
+    font-size: 13.5px;
+    font-weight: 700;
+  }
+  .qr-overlay.visible {
+    display: flex;
+  }
+  .qr-code-pill {
+    margin-top: 10px;
+    padding: 6px 12px;
+    border-radius: 999px;
+    background: #053047;
+    border: 1px solid rgba(24, 205, 248, 0.35);
+    color: #18cdf8;
+    font-size: 13px;
+    font-weight: 800;
+    letter-spacing: 0.08em;
+    font-family: monospace;
+  }
+  .qr-right {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  .status-box {
+    padding: 13px 14px;
+    border-radius: 16px;
+    border: 1px solid rgba(68, 64, 60, 0.68);
+    background: rgba(12, 10, 9, 0.72);
+    margin-bottom: 12px;
+  }
+  .status-box.st-pending {
+    border-color: rgba(96, 165, 250, 0.42);
+    background: rgba(23, 37, 84, 0.42);
+  }
+  .status-box.st-scanned {
+    border-color: rgba(255, 50, 204, 0.46);
+    background: rgba(87, 0, 61, 0.44);
+  }
+  .status-box.st-auth, .status-box.st-success {
+    border-color: rgba(47, 216, 152, 0.55);
+    background: rgba(1, 45, 34, 0.62);
+  }
+  .status-box.st-error, .status-box.st-expired {
+    border-color: rgba(239, 68, 68, 0.55);
+    background: rgba(69, 10, 10, 0.58);
+  }
+  .status-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 12px;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    margin-bottom: 6px;
+    color: #60a5fa;
+  }
+  .st-scanned .status-pill { color: #ff6ad6; }
+  .st-auth .status-pill, .st-success .status-pill { color: #2fd898; }
+  .st-error .status-pill, .st-expired .status-pill { color: #f87171; }
+  .status-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 999px;
+    background: currentColor;
+  }
+  .status-title {
+    font-size: 16px;
+    font-weight: 800;
+    color: #ffffff;
+    margin: 0 0 4px 0;
+  }
+  .status-desc {
+    font-size: 13px;
+    color: #e7e5e4;
+    margin: 0;
+    line-height: 1.42;
+  }
+  .qr-meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 10px;
+    font-size: 12.5px;
+    color: #a8a29e;
+  }
+  .timer-pill {
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: rgba(28, 25, 23, 0.85);
+    border: 1px solid rgba(68, 64, 60, 0.68);
+    color: #e7e5e4;
+    font-family: monospace;
+    font-weight: 700;
+  }
+  .timer-pill.low {
+    border-color: rgba(234, 179, 8, 0.5);
+    color: #facc15;
+  }
+  .qr-steps {
+    margin: 0 0 12px 0;
+    padding: 0;
+    list-style: none;
+    font-size: 12.5px;
+    color: #d6d3d1;
+    line-height: 1.5;
+  }
+  .qr-steps li {
+    margin-bottom: 4px;
+  }
+  .qr-steps strong {
+    color: #2fd898;
+  }
+  .qr-actions {
+    display: flex;
+    gap: 8px;
+  }
+  .qr-actions button {
+    flex: 1;
+    margin-top: 0;
+    height: 44px;
+    font-size: 13.5px;
   }
   .hint {
-    margin-top: 16px;
-    padding-top: 14px;
+    margin-top: 14px;
+    padding-top: 12px;
     border-top: 1px solid rgba(255, 255, 255, 0.08);
     font-size: 12px;
     color: #a8a29e;
-    line-height: 1.5;
+    line-height: 1.45;
     text-align: center;
   }
   code {
@@ -269,6 +512,11 @@ var switchLoginTpl = template.Must(template.New("switch_login").Parse(`<!DOCTYPE
     border-radius: 8px;
     color: #18cdf8;
     font-family: monospace;
+  }
+  @media (max-width: 600px) {
+    .qr-grid { flex-direction: column; align-items: center; }
+    .qr-left { flex: none; }
+    .qr-right { width: 100%; }
   }
 </style>
 </head>
@@ -291,16 +539,108 @@ var switchLoginTpl = template.Must(template.New("switch_login").Parse(`<!DOCTYPE
 
   <div class="card">
     <div class="card-accent"></div>
-    {{if eq .Mode "register"}}
-    <h1>Crear cuenta</h1>
-    <div class="sub">Registra una cuenta nueva y vincúlala al instante a este perfil de Nintendo Switch.</div>
-    <div class="tabs">
-      <a class="tab" href="{{.SwitchURL}}">Iniciar sesión</a>
-      <span class="tab active">Crear cuenta</span>
+    <div class="card-head">
+      <div>
+        <h1>Iniciar sesión</h1>
+        <p class="sub">Conecta tu cuenta existente de {{.ServerName}} a esta Nintendo Switch.</p>
+      </div>
     </div>
-    {{if .ErrorMsg}}<div class="err">{{.ErrorMsg}}</div>{{end}}
-    <form method="POST" action="/connect/1.0.0/authorize">
-      <input type="hidden" name="action" value="register">
+
+    <div class="tabs" role="tablist">
+      <button id="tab-password" type="button" class="tab-btn{{if ne .InitialTab "qr"}} active{{end}}" onclick="switchTab('password')">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="11" width="18" height="11" rx="2"/>
+          <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+        </svg>
+        <span>Contraseña</span>
+      </button>
+      <button id="tab-qr" type="button" class="tab-btn{{if eq .InitialTab "qr"}} active{{end}}" onclick="switchTab('qr')">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="3" width="7" height="7"/>
+          <rect x="14" y="3" width="7" height="7"/>
+          <rect x="3" y="14" width="7" height="7"/>
+          <path d="M14 14h3v3h-3z"/>
+          <path d="M20 14v3h-3"/>
+          <path d="M14 20h7"/>
+        </svg>
+        <span>Código QR</span>
+      </button>
+    </div>
+
+    {{if .ErrorMsg}}<div class="err" id="server-err">{{.ErrorMsg}}</div>{{end}}
+
+    <div id="panel-password" class="panel{{if ne .InitialTab "qr"}} active{{end}}">
+      <form method="POST" action="/connect/1.0.0/authorize" id="login-form">
+        <input type="hidden" name="action" value="login">
+        <input type="hidden" name="client_id" value="{{.ClientID}}">
+        <input type="hidden" name="redirect_uri" value="{{.RedirectURI}}">
+        <input type="hidden" name="response_type" value="{{.ResponseType}}">
+        <input type="hidden" name="scope" value="{{.Scope}}">
+        <input type="hidden" name="state" value="{{.State}}">
+        <input type="hidden" name="session_token_code_challenge" value="{{.CodeChallenge}}">
+        <input type="hidden" name="nonce" value="{{.Nonce}}">
+        <label for="login">Correo o Usuario</label>
+        <input id="login" name="login" type="text" required placeholder="tu@correo.com o usuario">
+        <label for="password">Contraseña</label>
+        <input id="password" name="password" type="password" required placeholder="Tu contraseña">
+        <button class="btn-primary" type="submit">Iniciar sesión y vincular</button>
+      </form>
+      <button type="button" class="btn-secondary" onclick="switchTab('qr')">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="3" width="7" height="7"/>
+          <rect x="14" y="3" width="7" height="7"/>
+          <rect x="3" y="14" width="7" height="7"/>
+          <path d="M14 14h3v3h-3z"/>
+          <path d="M14 20h7"/>
+        </svg>
+        <span>Iniciar sesión con código QR</span>
+      </button>
+    </div>
+
+    <div id="panel-qr" class="panel{{if eq .InitialTab "qr"}} active{{end}}">
+      <div class="qr-grid">
+        <div class="qr-left">
+          <div class="qr-frame" id="qr-frame">
+            <div class="qr-svg-wrap" id="qr-svg-wrap"></div>
+            <div class="qr-overlay visible" id="qr-overlay">
+              <span id="qr-overlay-text">Generando código QR...</span>
+            </div>
+          </div>
+          <div class="qr-code-pill" id="qr-user-code">Código: ----</div>
+        </div>
+
+        <div class="qr-right">
+          <div>
+            <div class="status-box st-pending" id="qr-status-box">
+              <div class="status-pill"><span class="status-dot"></span><span id="qr-status-pill">Preparando</span></div>
+              <div class="status-title" id="qr-status-title">Generando código QR...</div>
+              <p class="status-desc" id="qr-status-desc">Solicitando un código seguro y temporal al servidor.</p>
+            </div>
+
+            <div class="qr-meta">
+              <span>Verificación segura de un solo uso</span>
+              <span class="timer-pill" id="qr-timer">05:00</span>
+            </div>
+
+            <ul class="qr-steps">
+              <li><strong>1.</strong> Escanea el código QR con la cámara de tu celular.</li>
+              <li><strong>2.</strong> Autoriza el acceso desde el navegador de tu celular.</li>
+              <li><strong>3.</strong> Esta consola iniciará sesión automáticamente.</li>
+            </ul>
+          </div>
+
+          <div class="qr-actions">
+            <button type="button" class="btn-primary" id="btn-qr-refresh" onclick="generateQR()">Generar nuevo QR</button>
+            <button type="button" class="btn-ghost" onclick="switchTab('password')">Usar contraseña</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <form method="POST" action="/connect/1.0.0/authorize" id="qr-complete-form" style="display:none">
+      <input type="hidden" name="action" value="qr_complete">
+      <input type="hidden" name="qr_id" id="qr-complete-id" value="">
+      <input type="hidden" name="qr_secret" id="qr-complete-secret" value="">
       <input type="hidden" name="client_id" value="{{.ClientID}}">
       <input type="hidden" name="redirect_uri" value="{{.RedirectURI}}">
       <input type="hidden" name="response_type" value="{{.ResponseType}}">
@@ -308,46 +648,275 @@ var switchLoginTpl = template.Must(template.New("switch_login").Parse(`<!DOCTYPE
       <input type="hidden" name="state" value="{{.State}}">
       <input type="hidden" name="session_token_code_challenge" value="{{.CodeChallenge}}">
       <input type="hidden" name="nonce" value="{{.Nonce}}">
-      <label for="username">Usuario</label>
-      <input id="username" name="username" type="text" required placeholder="Ej: jugador1">
-      <label for="email">Correo electrónico</label>
-      <input id="email" name="email" type="email" required placeholder="tu@correo.com">
-      <label for="password">Contraseña (mín. 4 caracteres)</label>
-      <input id="password" name="password" type="password" required placeholder="Contraseña">
-      <button type="submit">Crear cuenta y vincular</button>
     </form>
-    <a class="alt" href="{{.SwitchURL}}">Ya tengo cuenta — Iniciar sesión</a>
-    {{else}}
-    <h1>Vincular perfil</h1>
-    <div class="sub">Inicia sesión con tu cuenta de {{.ServerName}} para conectar tu Nintendo Switch.</div>
-    <div class="tabs">
-      <span class="tab active">Iniciar sesión</span>
-      <a class="tab" href="{{.SwitchURL}}">Crear cuenta</a>
-    </div>
-    {{if .ErrorMsg}}<div class="err">{{.ErrorMsg}}</div>{{end}}
-    <form method="POST" action="/connect/1.0.0/authorize">
-      <input type="hidden" name="action" value="login">
-      <input type="hidden" name="client_id" value="{{.ClientID}}">
-      <input type="hidden" name="redirect_uri" value="{{.RedirectURI}}">
-      <input type="hidden" name="response_type" value="{{.ResponseType}}">
-      <input type="hidden" name="scope" value="{{.Scope}}">
-      <input type="hidden" name="state" value="{{.State}}">
-      <input type="hidden" name="session_token_code_challenge" value="{{.CodeChallenge}}">
-      <input type="hidden" name="nonce" value="{{.Nonce}}">
-      <label for="login">Correo o Usuario</label>
-      <input id="login" name="login" type="text" required placeholder="tu@correo.com o usuario">
-      <label for="password">Contraseña</label>
-      <input id="password" name="password" type="password" required placeholder="Tu contraseña">
-      <button type="submit">Vincular esta cuenta</button>
-    </form>
-    <a class="alt" href="{{.SwitchURL}}">No tengo cuenta — Crear una aquí</a>
+
     <div class="hint">
-      También puedes gestionar amigos en vivo desde tu PC o móvil en <code>{{.PortalURL}}</code>
+      Gestiona tus amigos y estado en vivo desde <code>{{.PortalURL}}</code>
     </div>
-    {{end}}
   </div>
+
+<script>
+(function() {
+  var oauthParams = {
+    client_id: {{.ClientID}},
+    redirect_uri: {{.RedirectURI}},
+    response_type: {{.ResponseType}},
+    scope: {{.Scope}},
+    state: {{.State}},
+    session_token_code_challenge: {{.CodeChallenge}},
+    nonce: {{.Nonce}}
+  };
+
+  var qrID = "";
+  var qrSecret = "";
+  var pollTimer = null;
+  var tickTimer = null;
+  var remainingSec = 0;
+  var isCompleting = false;
+  var pollErrors = 0;
+
+  function byId(id) { return document.getElementById(id); }
+
+  function stopTimers() {
+    if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+    if (tickTimer) { clearInterval(tickTimer); tickTimer = null; }
+  }
+
+  function formatTimer(sec) {
+    if (sec < 0) sec = 0;
+    var m = Math.floor(sec / 60);
+    var s = sec % 60;
+    return (m < 10 ? "0" : "") + m + ":" + (s < 10 ? "0" : "") + s;
+  }
+
+  function updateTimerUI() {
+    var el = byId("qr-timer");
+    if (!el) return;
+    el.textContent = formatTimer(remainingSec);
+    if (remainingSec > 0 && remainingSec <= 60) {
+      el.className = "timer-pill low";
+    } else {
+      el.className = "timer-pill";
+    }
+  }
+
+  function setStatus(kind, pill, title, desc, overlayText) {
+    var box = byId("qr-status-box");
+    var frame = byId("qr-frame");
+    var ov = byId("qr-overlay");
+    var ovText = byId("qr-overlay-text");
+    if (box) box.className = "status-box st-" + kind;
+    if (byId("qr-status-pill")) byId("qr-status-pill").textContent = pill;
+    if (byId("qr-status-title")) byId("qr-status-title").textContent = title;
+    if (byId("qr-status-desc")) byId("qr-status-desc").textContent = desc;
+    if (overlayText) {
+      if (ovText) ovText.textContent = overlayText;
+      if (ov) ov.className = "qr-overlay visible";
+      if (frame) frame.className = "qr-frame is-dim";
+    } else {
+      if (ov) ov.className = "qr-overlay";
+      if (frame) frame.className = "qr-frame";
+    }
+  }
+
+  function encodeForm(obj) {
+    var parts = [];
+    for (var k in obj) {
+      if (Object.prototype.hasOwnProperty.call(obj, k)) {
+        parts.push(encodeURIComponent(k) + "=" + encodeURIComponent(obj[k] || ""));
+      }
+    }
+    return parts.join("&");
+  }
+
+  function postForm(url, data, cb) {
+    var xhr = new XMLHttpRequest();
+    xhr.open("POST", url, true);
+    xhr.setRequestHeader("Content-Type", "application/x-www-form-urlencoded");
+    xhr.timeout = 10000;
+    xhr.onreadystatechange = function() {
+      if (xhr.readyState !== 4) return;
+      var parsed = null;
+      try { parsed = JSON.parse(xhr.responseText); } catch (e) {}
+      cb(xhr.status, parsed);
+    };
+    xhr.onerror = function() { cb(0, null); };
+    xhr.ontimeout = function() { cb(0, null); };
+    xhr.send(encodeForm(data));
+  }
+
+  function pollStatus() {
+    if (!qrID || !qrSecret || isCompleting) return;
+    postForm("/connect/1.0.0/qr/status", { qr_id: qrID, qr_secret: qrSecret }, function(code, data) {
+      if (isCompleting) return;
+      if (code !== 200 || !data) {
+        pollErrors++;
+        if (pollErrors >= 4) {
+          stopTimers();
+          setStatus("error", "Error", "Error de conexión", "No se pudo consultar el estado con el servidor. Genera un nuevo QR.", "Sin conexión");
+        }
+        return;
+      }
+      pollErrors = 0;
+      if (typeof data.remaining_seconds === "number") {
+        remainingSec = data.remaining_seconds;
+        updateTimerUI();
+      }
+      var st = data.status;
+      if (st === "pending") {
+        setStatus("pending", "Esperando escaneo", "Esperando escaneo", "Escanea el código QR con la cámara de tu celular.", "");
+      } else if (st === "scanned") {
+        setStatus("scanned", "Esperando autorización", "Código escaneado", "Confirma el inicio de sesión en el navegador de tu celular.", "");
+      } else if (st === "authorized") {
+        isCompleting = true;
+        stopTimers();
+        var who = data.nickname || data.username || "tu cuenta";
+        setStatus("auth", "Autenticando", "Autenticando...", "Autorización confirmada para " + who + ". Validando sesión en el servidor...", "Autenticando...");
+        setTimeout(function() {
+          setStatus("success", "Éxito", "Inicio de sesión exitoso", "¡Bienvenido, " + who + "! Conectando tu Nintendo Switch...", "¡Listo!");
+          byId("qr-complete-id").value = qrID;
+          byId("qr-complete-secret").value = qrSecret;
+          setTimeout(function() {
+            byId("qr-complete-form").submit();
+          }, 450);
+        }, 350);
+      } else if (st === "denied") {
+        stopTimers();
+        setStatus("error", "Rechazada", "Solicitud rechazada", "Se rechazó el inicio de sesión desde el celular. Genera un nuevo código QR si deseas intentarlo de nuevo.", "Solicitud rechazada");
+      } else if (st === "expired" || st === "completed") {
+        stopTimers();
+        remainingSec = 0;
+        updateTimerUI();
+        setStatus("expired", "Expirado", "Solicitud expirada", "El código QR caducó o ya fue utilizado. Pulsa \"Generar nuevo QR\" para continuar.", "Código expirado");
+      }
+    });
+  }
+
+  window.generateQR = function() {
+    stopTimers();
+    isCompleting = false;
+    pollErrors = 0;
+    var errEl = byId("server-err");
+    if (errEl) errEl.style.display = "none";
+
+    var payload = {
+      client_id: oauthParams.client_id,
+      redirect_uri: oauthParams.redirect_uri,
+      response_type: oauthParams.response_type,
+      scope: oauthParams.scope,
+      state: oauthParams.state,
+      session_token_code_challenge: oauthParams.session_token_code_challenge,
+      nonce: oauthParams.nonce,
+      prev_qr_id: qrID,
+      prev_qr_secret: qrSecret
+    };
+
+    setStatus("pending", "Generando", "Generando código QR...", "Creando un identificador temporal único en el servidor...", "Generando QR...");
+    postForm("/connect/1.0.0/qr/create", payload, function(code, data) {
+      if (code !== 200 || !data || !data.qr_id || !data.qr_secret || !data.qr_svg) {
+        setStatus("error", "Error", "No se pudo generar el QR", "Ocurrió un error al crear la solicitud QR. Intenta nuevamente.", "Error al generar");
+        return;
+      }
+      qrID = data.qr_id;
+      qrSecret = data.qr_secret;
+      remainingSec = data.expires_in || 300;
+      byId("qr-svg-wrap").innerHTML = data.qr_svg;
+      byId("qr-user-code").textContent = "Código: " + (data.user_code || "----");
+      updateTimerUI();
+      setStatus("pending", "Esperando escaneo", "Esperando escaneo", "Escanea el código QR con la cámara de tu celular.", "");
+
+      tickTimer = setInterval(function() {
+        if (isCompleting) return;
+        remainingSec--;
+        updateTimerUI();
+        if (remainingSec <= 0) {
+          stopTimers();
+          setStatus("expired", "Expirado", "Solicitud expirada", "El tiempo del código QR ha terminado. Genera uno nuevo para continuar.", "Código expirado");
+        }
+      }, 1000);
+      pollTimer = setInterval(pollStatus, 1500);
+    });
+  };
+
+  window.switchTab = function(tab) {
+    var isQR = (tab === "qr");
+    byId("tab-password").className = "tab-btn" + (isQR ? "" : " active");
+    byId("tab-qr").className = "tab-btn" + (isQR ? " active" : "");
+    byId("panel-password").className = "panel" + (isQR ? "" : " active");
+    byId("panel-qr").className = "panel" + (isQR ? " active" : "");
+    if (isQR) {
+      if (!qrID || remainingSec <= 0) {
+        window.generateQR();
+      } else if (!pollTimer && !isCompleting) {
+        pollTimer = setInterval(pollStatus, 1500);
+      }
+    } else {
+      stopTimers();
+    }
+  };
+
+  if (byId("panel-qr").className.indexOf("active") !== -1) {
+    window.generateQR();
+  }
+})();
+</script>
 </body>
 </html>`))
+
+func (h *AccountsHandler) portalBaseURL() string {
+	rawHost := strings.TrimSpace(h.cfg.Server.PortalDomain)
+	if rawHost == "" {
+		rawHost = strings.TrimSpace(h.cfg.Server.PublicHost)
+	}
+	if rawHost == "" {
+		rawHost = "127.0.0.1"
+	}
+	if strings.HasPrefix(rawHost, "http://") || strings.HasPrefix(rawHost, "https://") {
+		return strings.TrimRight(rawHost, "/")
+	}
+	// Preserve non-default HTTP port if configured and not already in host
+	host := rawHost
+	if _, _, err := net.SplitHostPort(host); err != nil {
+		if _, port, perr := net.SplitHostPort(strings.TrimSpace(h.cfg.Server.HTTPAddr)); perr == nil && port != "" && port != "80" {
+			host = net.JoinHostPort(host, port)
+		}
+	}
+	return "http://" + host
+}
+
+func renderQRSVG(content string) (string, error) {
+	qr, err := qrcode.New(content, qrcode.Medium)
+	if err != nil {
+		return "", err
+	}
+	bitmap := qr.Bitmap()
+	size := len(bitmap)
+	if size == 0 {
+		return "", errors.New("empty qr bitmap")
+	}
+	var b strings.Builder
+	b.Grow(size * size)
+	fmt.Fprintf(&b, `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 %d %d" shape-rendering="crispEdges" role="img" aria-label="Código QR de inicio de sesión">`, size, size)
+	fmt.Fprintf(&b, `<rect width="%d" height="%d" fill="#ffffff"/>`, size, size)
+	b.WriteString(`<path fill="#000000" d="`)
+	for y, row := range bitmap {
+		x := 0
+		for x < len(row) {
+			if !row[x] {
+				x++
+				continue
+			}
+			run := 1
+			for x+run < len(row) && row[x+run] {
+				run++
+			}
+			fmt.Fprintf(&b, "M%d %dh%dv1h-%dz", x, y, run, run)
+			x += run
+		}
+	}
+	b.WriteString(`"/></svg>`)
+	return b.String(), nil
+}
 
 func (h *AccountsHandler) handleAuthorizeGet(w http.ResponseWriter, r *http.Request, errMsg string) {
 	q := r.URL.Query()
@@ -363,36 +932,17 @@ func (h *AccountsHandler) handleAuthorizeGet(w http.ResponseWriter, r *http.Requ
 	if respType == "" {
 		respType = "code"
 	}
-	portalURL := "http://" + h.cfg.Server.PublicHost
-	if h.cfg.Server.PortalDomain != "" {
-		portalURL = "http://" + h.cfg.Server.PortalDomain
-	}
 	codeChallenge := q.Get("session_token_code_challenge")
 	if codeChallenge == "" {
 		codeChallenge = q.Get("code_challenge")
 	}
-	mode := q.Get("mode")
-	if mode == "" && q.Get("theme") == "register" {
-		// Allow user to login directly even if they pressed "Crear cuenta", or switch with 1 tap
-		mode = "login"
-	}
-	altMode := "register"
-	if mode == "register" {
-		altMode = "login"
-	}
-	switchParams := url.Values{
-		"client_id":                    {clientID},
-		"redirect_uri":                 {redirectURI},
-		"response_type":                {respType},
-		"scope":                        {q.Get("scope")},
-		"state":                        {q.Get("state")},
-		"session_token_code_challenge": {codeChallenge},
-		"nonce":                        {q.Get("nonce")},
-		"mode":                         {altMode},
+	initialTab := "password"
+	if strings.EqualFold(q.Get("tab"), "qr") {
+		initialTab = "qr"
 	}
 
-	h.log.Info("ACCOUNTS", "GET /connect/1.0.0/authorize client_id=%s resp_type=%s redirect=%s theme=%s mode=%s nonce_len=%d",
-		clientID, respType, redirectURI, q.Get("theme"), mode, len(q.Get("nonce")))
+	h.log.Info("ACCOUNTS", "GET /connect/1.0.0/authorize client_id=%s resp_type=%s redirect=%s theme=%s tab=%s nonce_len=%d",
+		clientID, respType, redirectURI, q.Get("theme"), initialTab, len(q.Get("nonce")))
 
 	view := authorizeView{
 		ServerName:    h.cfg.Server.Name,
@@ -403,16 +953,145 @@ func (h *AccountsHandler) handleAuthorizeGet(w http.ResponseWriter, r *http.Requ
 		State:         q.Get("state"),
 		CodeChallenge: codeChallenge,
 		Nonce:         q.Get("nonce"),
-		Mode:          mode,
-		SwitchURL:     "/connect/1.0.0/authorize?" + switchParams.Encode(),
+		InitialTab:    initialTab,
 		ErrorMsg:      errMsg,
-		PortalURL:     portalURL,
+		PortalURL:     h.portalBaseURL(),
 	}
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store, no-cache")
 	w.WriteHeader(http.StatusOK)
 	_ = switchLoginTpl.Execute(w, view)
+}
+
+func (h *AccountsHandler) handleQRCreate(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method_not_allowed"})
+		return
+	}
+	var payload struct {
+		ClientID      string `json:"client_id"`
+		RedirectURI   string `json:"redirect_uri"`
+		ResponseType  string `json:"response_type"`
+		Scope         string `json:"scope"`
+		State         string `json:"state"`
+		CodeChallenge string `json:"session_token_code_challenge"`
+		Nonce         string `json:"nonce"`
+		PrevQRID      string `json:"prev_qr_id"`
+		PrevQRSecret  string `json:"prev_qr_secret"`
+	}
+	if strings.Contains(strings.ToLower(r.Header.Get("Content-Type")), "application/json") {
+		_ = json.NewDecoder(r.Body).Decode(&payload)
+	} else {
+		_ = r.ParseForm()
+		payload.ClientID = r.FormValue("client_id")
+		payload.RedirectURI = r.FormValue("redirect_uri")
+		payload.ResponseType = r.FormValue("response_type")
+		payload.Scope = r.FormValue("scope")
+		payload.State = r.FormValue("state")
+		payload.CodeChallenge = r.FormValue("session_token_code_challenge")
+		payload.Nonce = r.FormValue("nonce")
+		payload.PrevQRID = r.FormValue("prev_qr_id")
+		payload.PrevQRSecret = r.FormValue("prev_qr_secret")
+	}
+
+	// Cancel previous QR from this console if regenerating
+	if payload.PrevQRID != "" && payload.PrevQRSecret != "" {
+		_ = h.store.CancelQRSessionByConsole(payload.PrevQRID, payload.PrevQRSecret)
+	}
+
+	sess, err := h.store.CreateQRLoginSession(db.QRLoginParams{
+		ClientID:      payload.ClientID,
+		RedirectURI:   payload.RedirectURI,
+		ResponseType:  payload.ResponseType,
+		CodeChallenge: payload.CodeChallenge,
+		Scope:         payload.Scope,
+		State:         payload.State,
+		Nonce:         payload.Nonce,
+	}, db.DefaultQRLoginTTL)
+	if err != nil {
+		h.log.Error("ACCOUNTS", "Error creando sesion QR: %v", err)
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "internal_error"})
+		return
+	}
+
+	qrURL := h.portalBaseURL() + "/qr/" + sess.ID
+	if strings.Contains(qrURL, "127.0.0.1") || strings.Contains(strings.ToLower(qrURL), "localhost") {
+		h.log.Warn("ACCOUNTS", "QR generado con host local (%s); configura server.public_host con la IP LAN o dominio accesible desde el celular.", qrURL)
+	}
+	svg, err := renderQRSVG(qrURL)
+	if err != nil {
+		h.log.Error("ACCOUNTS", "Error generando SVG QR: %v", err)
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "qr_render_error"})
+		return
+	}
+
+	h.log.Info("ACCOUNTS", "QR login creado id=%s... code=%s url=%s ttl=%ds",
+		sess.ID[:12], sess.UserCode, qrURL, int(db.DefaultQRLoginTTL.Seconds()))
+
+	w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
+	writeJSON(w, http.StatusOK, map[string]any{
+		"qr_id":      sess.ID,
+		"qr_secret":  sess.ConsoleSecret,
+		"user_code":  sess.UserCode,
+		"url":        qrURL,
+		"qr_svg":     svg,
+		"expires_in": int(sess.ExpiresAt - time.Now().Unix()),
+		"status":     sess.Status,
+	})
+}
+
+func (h *AccountsHandler) handleQRStatus(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method_not_allowed"})
+		return
+	}
+	var qrID, qrSecret string
+	if strings.Contains(strings.ToLower(r.Header.Get("Content-Type")), "application/json") {
+		var body struct {
+			QRID     string `json:"qr_id"`
+			QRSecret string `json:"qr_secret"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		qrID = body.QRID
+		qrSecret = body.QRSecret
+	} else {
+		_ = r.ParseForm()
+		qrID = r.FormValue("qr_id")
+		qrSecret = r.FormValue("qr_secret")
+	}
+
+	sess, err := h.store.GetQRLoginSession(qrID)
+	if err != nil {
+		w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
+		writeJSON(w, http.StatusNotFound, map[string]any{"error": "not_found", "status": db.QRStatusExpired})
+		return
+	}
+	if !h.store.VerifyQRConsoleSecret(sess, qrSecret) {
+		h.log.Warn("ACCOUNTS", "Intento no autorizado de consulta QR id=%s...", sess.ID[:12])
+		w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
+		writeJSON(w, http.StatusForbidden, map[string]any{"error": "forbidden"})
+		return
+	}
+
+	rem := sess.ExpiresAt - time.Now().Unix()
+	if rem < 0 {
+		rem = 0
+	}
+	resp := map[string]any{
+		"status":            sess.Status,
+		"remaining_seconds": rem,
+		"user_code":         sess.UserCode,
+	}
+	if sess.Status == db.QRStatusAuthorized && sess.UserID.Valid {
+		if u, uerr := h.store.GetUserByID(sess.UserID.Int64); uerr == nil && u != nil {
+			resp["nickname"] = u.Nickname
+			resp["username"] = u.Username
+		}
+	}
+
+	w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (h *AccountsHandler) handleAuthorizePost(w http.ResponseWriter, r *http.Request) {
@@ -435,8 +1114,8 @@ func (h *AccountsHandler) handleAuthorizePost(w http.ResponseWriter, r *http.Req
 	challenge := r.FormValue("session_token_code_challenge")
 	nonce := r.FormValue("nonce")
 
-	reRender := func(mode, msg string) {
-		r.URL.RawQuery = url.Values{
+	reRender := func(tab, msg string) {
+		q := url.Values{
 			"client_id":                    {clientID},
 			"redirect_uri":                 {redirectURI},
 			"response_type":                {respType},
@@ -444,8 +1123,11 @@ func (h *AccountsHandler) handleAuthorizePost(w http.ResponseWriter, r *http.Req
 			"state":                        {state},
 			"session_token_code_challenge": {challenge},
 			"nonce":                        {nonce},
-			"mode":                         {mode},
-		}.Encode()
+		}
+		if tab != "" {
+			q.Set("tab", tab)
+		}
+		r.URL.RawQuery = q.Encode()
 		h.handleAuthorizeGet(w, r, msg)
 	}
 
@@ -467,28 +1149,41 @@ func (h *AccountsHandler) handleAuthorizePost(w http.ResponseWriter, r *http.Req
 			}
 		}
 	}
+
 	if user == nil && action == "register" {
-		username := strings.TrimSpace(r.FormValue("username"))
-		email := strings.TrimSpace(r.FormValue("email"))
-		password := r.FormValue("password")
-		if len(username) < 2 || !strings.Contains(email, "@") || len(password) < 4 {
-			reRender("register", "Completa usuario (min. 2), correo valido y contrasena (min. 4).")
+		h.log.Warn("ACCOUNTS", "Intento de registro bloqueado en LoginApplet (registro deshabilitado en consola)")
+		reRender("password", "El registro de cuentas no está disponible desde la consola. Inicia sesión con una cuenta existente o usa el código QR.")
+		return
+	} else if user == nil && action == "qr_complete" {
+		qrID := strings.TrimSpace(r.FormValue("qr_id"))
+		qrSecret := strings.TrimSpace(r.FormValue("qr_secret"))
+		qrSess, qrUser, qerr := h.store.ConsumeAuthorizedQRSession(qrID, qrSecret)
+		if qerr != nil {
+			h.log.Warn("ACCOUNTS", "Completado QR rechazado id=%q err=%v", qrID, qerr)
+			msg := "La autorización por código QR expiró, ya fue utilizada o no es válida. Genera un nuevo código QR."
+			if errors.Is(qerr, db.ErrQRInvalidSecret) {
+				msg = "Autorización QR no válida para esta consola."
+			}
+			reRender("qr", msg)
 			return
 		}
-		user, err = h.store.CreateUser(username, email, username, password, "MX")
-		if err != nil {
-			h.log.Warn("ACCOUNTS", "Registro en Web Applet fallido (%s / %s): %v", username, email, err)
-			reRender("register", "Ese usuario o correo ya existe. Prueba con otro o inicia sesion.")
-			return
-		}
-		h.log.Info("ACCOUNTS", "Nueva cuenta creada desde Web Applet Switch: user=%s email=%s fc=%s", user.Username, user.Email, user.FriendCode)
+		// Always bind OAuth parameters from the server-stored QR session (prevents tampering)
+		user = qrUser
+		clientID = qrSess.ClientID
+		redirectURI = qrSess.RedirectURI
+		respType = qrSess.ResponseType
+		scope = qrSess.Scope
+		state = qrSess.State
+		challenge = qrSess.CodeChallenge
+		nonce = qrSess.Nonce
+		h.log.Info("ACCOUNTS", "QR login completado en consola id=%s... user=%s (nas_id=%s)", qrSess.ID[:12], user.Username, user.NASID)
 	} else if user == nil {
 		login := strings.TrimSpace(r.FormValue("login"))
 		password := r.FormValue("password")
 		user, err = h.store.GetUserByLogin(login)
 		if err != nil || !h.store.VerifyPassword(user, password) {
 			h.log.Warn("ACCOUNTS", "Login fallido en Web Applet para %q", login)
-			reRender("login", "Correo/usuario o contrasena incorrectos.")
+			reRender("password", "Correo/usuario o contraseña incorrectos.")
 			return
 		}
 	}

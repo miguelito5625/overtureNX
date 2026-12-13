@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="es" class="dark">
+<head>
+  <title>{{.ServerName}} — Autorizar Nintendo Switch</title>
+  {{template "tz-head" .}}
+</head>
+<body>
+  {{template "tz-bg" .}}
+  {{template "tz-header" .}}
+
+  <main class="tz-main">
+    <div class="tz-container">
+      <div class="tz-auth-stage">
+        <section class="tz-auth-card tz-qr-card" aria-label="Autorización mediante código QR">
+          <div class="tz-auth-head">
+            <span class="tz-brand-mark" style="margin:0 auto;width:52px;height:52px;border-radius:16px" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" style="width:28px;height:28px">
+                <rect x="2" y="6" width="20" height="12" rx="4"/>
+                <line x1="6" y1="12" x2="10" y2="12"/>
+                <line x1="8" y1="10" x2="8" y2="14"/>
+                <circle cx="15.5" cy="11" r="1" fill="currentColor"/>
+                <circle cx="17.5" cy="13" r="1" fill="currentColor"/>
+              </svg>
+            </span>
+
+            {{if eq .State "confirm"}}
+            <h1>Autorizar <span class="tz-script-accent">Switch</span></h1>
+            <p>Confirma que deseas iniciar sesión en tu consola Nintendo Switch con tu cuenta activa.</p>
+            {{else if eq .State "login"}}
+            <h1>Inicia sesión para <span class="tz-script-accent">autorizar</span></h1>
+            <p>Autentícate con tu cuenta de {{.ServerName}} antes de aprobar el acceso en tu Nintendo Switch.</p>
+            {{else if eq .State "authorized"}}
+            <h1>¡Acceso <span class="tz-script-accent">autorizado!</span></h1>
+            <p>Tu Nintendo Switch detectará la confirmación e iniciará sesión automáticamente.</p>
+            {{else if eq .State "denied"}}
+            <h1>Solicitud rechazada</h1>
+            <p>No se concedió acceso a la consola Nintendo Switch.</p>
+            {{else if eq .State "used"}}
+            <h1>Código QR utilizado</h1>
+            <p>Esta solicitud ya fue completada y no puede reutilizarse.</p>
+            {{else if eq .State "expired"}}
+            <h1>Solicitud expirada</h1>
+            <p>Por seguridad, este código QR ha caducado. Genera uno nuevo en tu Nintendo Switch.</p>
+            {{else}}
+            <h1>Código QR no válido</h1>
+            <p>No se encontró la solicitud de inicio de sesión. Escanea un código QR generado recientemente en tu consola.</p>
+            {{end}}
+          </div>
+
+          {{if .UserCode}}
+          {{if or (eq .State "confirm") (eq .State "login")}}
+          <div class="tz-qr-verify-bar">
+            <div>
+              <span class="tz-qr-verify-label">Código de verificación en consola</span>
+              <strong class="tz-qr-verify-code">{{.UserCode}}</strong>
+            </div>
+            {{if gt .RemainingSeconds 0}}
+            <span class="tz-qr-countdown" id="tz-qr-countdown" data-seconds="{{.RemainingSeconds}}">--:--</span>
+            {{end}}
+          </div>
+          {{end}}
+          {{end}}
+
+          {{if .ErrorMsg}}
+          <div class="tz-alert tz-alert-error" role="alert">
+            <svg class="tz-icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+            <span>{{.ErrorMsg}}</span>
+          </div>
+          {{end}}
+
+          {{if eq .State "confirm"}}
+          <div class="tz-qr-account-box">
+            <span class="tz-avatar-sm">{{initial .User.Nickname}}</span>
+            <div class="tz-qr-account-info">
+              <div class="tz-qr-account-name">{{.User.Nickname}}</div>
+              <div class="tz-qr-account-meta">@{{.User.Username}} · {{.User.Email}}</div>
+              <span class="tz-fc-pill" style="margin-top:6px;display:inline-block">{{.User.FriendCode}}</span>
+            </div>
+            <span class="tz-badge tz-badge-PLAYING">Sesión activa</span>
+          </div>
+
+          <div class="tz-qr-notice">
+            Verifica que el código <strong>{{.UserCode}}</strong> coincida con el que aparece en la pantalla de tu Nintendo Switch antes de aprobar.
+          </div>
+
+          <form method="POST" action="/qr/{{.QRID}}/authorize">
+            <button class="tz-btn tz-btn-primary tz-btn-lg tz-btn-block" type="submit">
+              <svg class="tz-icon" viewBox="0 0 24 24"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
+              Autorizar inicio de sesión en Switch
+            </button>
+          </form>
+
+          <form method="POST" action="/qr/{{.QRID}}/deny" style="margin-top:10px">
+            <button class="tz-btn tz-btn-soft-switch tz-btn-block" type="submit" style="height:44px">
+              <svg class="tz-icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/></svg>
+              Rechazar solicitud
+            </button>
+          </form>
+
+          <div class="tz-auth-foot">
+            <a class="tz-link-primary" href="/logout?next=/qr/{{.QRID}}">Usar otra cuenta</a>
+            <a href="/friends">Ir al panel &rarr;</a>
+          </div>
+
+          {{else if eq .State "login"}}
+          <form method="POST" action="/qr/{{.QRID}}/login">
+            <div class="tz-field">
+              <label class="tz-label" for="login">Usuario o correo electrónico</label>
+              <input id="login" class="tz-input" name="login" required placeholder="tu@correo.com o usuario" autocomplete="username">
+            </div>
+            <div class="tz-field">
+              <label class="tz-label" for="password">Contraseña</label>
+              <input id="password" class="tz-input" name="password" type="password" required placeholder="Tu contraseña" autocomplete="current-password">
+            </div>
+            <button class="tz-btn tz-btn-primary tz-btn-lg tz-btn-block" type="submit">
+              <svg class="tz-icon" viewBox="0 0 24 24"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><polyline points="10 17 15 12 10 7"/><line x1="15" y1="12" x2="3" y2="12"/></svg>
+              Iniciar sesión y continuar
+            </button>
+          </form>
+
+          <form method="POST" action="/qr/{{.QRID}}/deny" style="margin-top:10px">
+            <button class="tz-btn tz-btn-ghost tz-btn-block" type="submit" style="height:42px">
+              Cancelar solicitud
+            </button>
+          </form>
+
+          <div class="tz-auth-foot">
+            <a class="tz-link-primary" href="/register?next=/qr/{{.QRID}}">Crear cuenta nueva</a>
+            <a href="/friends">Panel en vivo &rarr;</a>
+          </div>
+
+          {{else if eq .State "authorized"}}
+          <div class="tz-qr-state-box is-success">
+            <div class="tz-qr-state-icon">
+              <svg class="tz-icon" viewBox="0 0 24 24" style="width:28px;height:28px"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
+            </div>
+            <div>
+              <strong>Autorización enviada correctamente</strong>
+              <p>{{if .AuthorizedName}}Has aprobado el acceso como <strong>{{.AuthorizedName}}</strong>. {{end}}Revisa la pantalla de tu Nintendo Switch; la sesión se iniciará en unos segundos.</p>
+            </div>
+          </div>
+          <a class="tz-btn tz-btn-primary tz-btn-lg tz-btn-block" href="/friends">Ir a Amigos en Vivo</a>
+
+          {{else}}
+          <div class="tz-qr-state-box is-error">
+            <div class="tz-qr-state-icon">
+              <svg class="tz-icon" viewBox="0 0 24 24" style="width:28px;height:28px"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+            </div>
+            <div>
+              {{if eq .State "denied"}}
+              <strong>Solicitud cancelada</strong>
+              <p>Si cambiaste de opinión, pulsa «Generar nuevo QR» en tu Nintendo Switch y vuelve a escanearlo.</p>
+              {{else if eq .State "used"}}
+              <strong>Sesión ya completada</strong>
+              <p>Cada código QR es de un solo uso para proteger tu cuenta.</p>
+              {{else if eq .State "expired"}}
+              <strong>Tiempo agotado</strong>
+              <p>Pulsa «Generar nuevo QR» en tu Nintendo Switch para obtener un código nuevo.</p>
+              {{else}}
+              <strong>Enlace no reconocido</strong>
+              <p>Asegúrate de escanear el código QR directamente desde la pantalla de inicio de sesión de tu Nintendo Switch.</p>
+              {{end}}
+            </div>
+          </div>
+          <a class="tz-btn tz-btn-ghost tz-btn-lg tz-btn-block" href="/friends">Volver al portal</a>
+          {{end}}
+        </section>
+      </div>
+    </div>
+  </main>
+
+  {{template "tz-footer" .}}
+  <script>
+  (function() {
+    var el = document.getElementById("tz-qr-countdown");
+    if (!el) return;
+    var sec = parseInt(el.getAttribute("data-seconds") || "0", 10);
+    function fmt(n) {
+      if (n < 0) n = 0;
+      var m = Math.floor(n / 60);
+      var s = n % 60;
+      return (m < 10 ? "0" : "") + m + ":" + (s < 10 ? "0" : "") + s;
+    }
+    function render() {
+      el.textContent = sec > 0 ? "Expira en " + fmt(sec) : "Expirado";
+      if (sec <= 60) el.classList.add("is-low");
+    }
+    render();
+    var t = setInterval(function() {
+      sec--;
+      render();
+      if (sec <= 0) {
+        clearInterval(t);
+        setTimeout(function() { window.location.reload(); }, 900);
+      }
+    }, 1000);
+  })();
+  </script>
+</body>
+</html>

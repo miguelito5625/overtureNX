@@ -1,6 +1,6 @@
 # Estado del Proyecto — OvertureNX
 
-> Última actualización: 2026-12-12 (Portal `/friends`: las tarjetas en estado `PLAYING` ahora muestran automáticamente la carátula 16:9 e icono oficial del juego vía `/api/covers/{title_id}` con caché local en `data/covers/` y estética Themezer; tests PASS y compilados ambos binarios **Windows** `dist/server/overture-server.exe` y **Linux amd64** `dist/server-linux/overture-server`. Historial de pruebas congelado por petición del usuario.)
+> Última actualización: 2026-12-12 (`LoginApplet` QR Login implementado: eliminadas todas las opciones de registro en consola, añadido inicio de sesión por código QR SVG autocontenido en Switch + flujo web móvil `/qr/{id}` con detección de sesión activa/login y autorización segura en servidor + sesiones de portal persistidas en SQLite; tests PASS 100% y compilados ambos binarios **Windows** `dist/server/overture-server.exe` y **Linux amd64** `dist/server-linux/overture-server`. Historial de pruebas congelado por petición del usuario.)
 
 ## Resumen de Fases (`plan.md`)
 

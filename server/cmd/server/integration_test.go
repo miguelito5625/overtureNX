@@ -640,3 +640,266 @@ func TestNEXPRUDPLiteMK8DAndNNCS(t *testing.T) {
 		t.Fatalf("nncs probe failed: n=%d err=%v reply=%x", n, err, bytes.TrimRight(reply, "\x00"))
 	}
 }
+
+func TestLoginAppletQRFlowAndSecurity(t *testing.T) {
+	cfg, store, cm, log := setupTestEnv(t)
+	cfg.Server.PublicHost = "192.168.1.18"
+
+	u, err := store.CreateUser("qrplayer", "qrplayer@test.local", "QR Player", "pass1234", "MX")
+	if err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+
+	accH := auth.NewAccounts(cfg, store, cm, log)
+	portalH := portal.New(cfg, store, cm, log)
+
+	// 1. Verify LoginApplet GET has NO registration UI and renders valid JS + QR option
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "https://accounts.nintendo.com/connect/1.0.0/authorize?client_id=6ffd70c434d303c8&redirect_uri=nintendo://account.nx.sys&response_type=code&state=qr-state-1&nonce=qr-nonce-1", nil)
+	accH.ServeHTTP(rec, req)
+	body := rec.Body.String()
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET authorize failed: %d", rec.Code)
+	}
+	if strings.Contains(body, `name="action" value="register"`) || strings.Contains(body, "Crear cuenta") {
+		t.Fatalf("LoginApplet must not expose any registration option")
+	}
+	if !strings.Contains(body, "Iniciar sesión con código QR") || !strings.Contains(body, `client_id: "6ffd70c434d303c8"`) {
+		t.Fatalf("LoginApplet missing QR option or clean JS oauthParams")
+	}
+
+	// 2. Verify POST action=register is rejected on LoginApplet
+	rec = httptest.NewRecorder()
+	regForm := url.Values{
+		"action":   {"register"},
+		"username": {"blocked"},
+		"email":    {"blocked@test.local"},
+		"password": {"secret123"},
+	}
+	req = httptest.NewRequest(http.MethodPost, "https://accounts.nintendo.com/connect/1.0.0/authorize", strings.NewReader(regForm.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	accH.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "no está disponible") {
+		t.Fatalf("expected console register attempt to be rejected, got %d", rec.Code)
+	}
+	if _, err := store.GetUserByLogin("blocked"); err == nil {
+		t.Fatalf("user must not be created via LoginApplet register")
+	}
+
+	// 3. Console creates a QR login session
+	rec = httptest.NewRecorder()
+	createForm := url.Values{
+		"client_id":     {"6ffd70c434d303c8"},
+		"redirect_uri":  {"nintendo://account.nx.sys"},
+		"response_type": {"code"},
+		"scope":         {"openid offline user"},
+		"state":         {"qr-state-1"},
+		"nonce":         {"qr-nonce-1"},
+	}
+	req = httptest.NewRequest(http.MethodPost, "https://accounts.nintendo.com/connect/1.0.0/qr/create", strings.NewReader(createForm.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	accH.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("qr/create failed: %d %s", rec.Code, rec.Body.String())
+	}
+	var qrCreate struct {
+		QRID      string `json:"qr_id"`
+		QRSecret  string `json:"qr_secret"`
+		UserCode  string `json:"user_code"`
+		URL       string `json:"url"`
+		QRSVG     string `json:"qr_svg"`
+		ExpiresIn int    `json:"expires_in"`
+		Status    string `json:"status"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &qrCreate); err != nil {
+		t.Fatalf("decode qr/create: %v", err)
+	}
+	if len(qrCreate.QRID) != 64 || len(qrCreate.QRSecret) != 64 || qrCreate.UserCode == "" || qrCreate.Status != "pending" {
+		t.Fatalf("unexpected qr/create payload: %+v", qrCreate)
+	}
+	if qrCreate.URL != "http://192.168.1.18/qr/"+qrCreate.QRID {
+		t.Fatalf("unexpected QR URL: %q", qrCreate.URL)
+	}
+	if !strings.HasPrefix(qrCreate.QRSVG, "<svg ") || !strings.Contains(qrCreate.QRSVG, "<path ") {
+		t.Fatalf("expected valid inline SVG QR code, got: %.80s", qrCreate.QRSVG)
+	}
+
+	// 4. Console status check rejects wrong secret and accepts valid secret (pending)
+	rec = httptest.NewRecorder()
+	badStatusForm := url.Values{"qr_id": {qrCreate.QRID}, "qr_secret": {"wrong-secret"}}
+	req = httptest.NewRequest(http.MethodPost, "https://accounts.nintendo.com/connect/1.0.0/qr/status", strings.NewReader(badStatusForm.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	accH.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for invalid qr_secret, got %d", rec.Code)
+	}
+
+	pollStatus := func(id, secret string) (int, map[string]any) {
+		r := httptest.NewRecorder()
+		f := url.Values{"qr_id": {id}, "qr_secret": {secret}}
+		rq := httptest.NewRequest(http.MethodPost, "https://accounts.nintendo.com/connect/1.0.0/qr/status", strings.NewReader(f.Encode()))
+		rq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		accH.ServeHTTP(r, rq)
+		var m map[string]any
+		_ = json.Unmarshal(r.Body.Bytes(), &m)
+		return r.Code, m
+	}
+
+	code, st := pollStatus(qrCreate.QRID, qrCreate.QRSecret)
+	if code != 200 || st["status"] != "pending" {
+		t.Fatalf("expected pending status, got %d %+v", code, st)
+	}
+
+	// 5. Phone scans QR WITHOUT existing session -> status becomes "scanned" and mobile shows login form
+	rec = httptest.NewRecorder()
+	portalH.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://192.168.1.18/qr/"+qrCreate.QRID, nil))
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "/qr/"+qrCreate.QRID+"/login") || !strings.Contains(rec.Body.String(), qrCreate.UserCode) {
+		t.Fatalf("expected mobile login form on unauthenticated QR scan: code=%d", rec.Code)
+	}
+
+	code, st = pollStatus(qrCreate.QRID, qrCreate.QRSecret)
+	if code != 200 || st["status"] != "scanned" {
+		t.Fatalf("expected scanned status after mobile scan, got %d %+v", code, st)
+	}
+
+	// 6. Phone logs in with wrong password -> fails; with valid password -> sets overture_sid and redirects to /qr/{id}
+	rec = httptest.NewRecorder()
+	badLogin := url.Values{"login": {"qrplayer"}, "password": {"wrong"}}
+	req = httptest.NewRequest(http.MethodPost, "http://192.168.1.18/qr/"+qrCreate.QRID+"/login", strings.NewReader(badLogin.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	portalH.ServeHTTP(rec, req)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "incorrectos") {
+		t.Fatalf("expected login error for wrong password, got %d", rec.Code)
+	}
+
+	rec = httptest.NewRecorder()
+	okLogin := url.Values{"login": {"qrplayer"}, "password": {"pass1234"}}
+	req = httptest.NewRequest(http.MethodPost, "http://192.168.1.18/qr/"+qrCreate.QRID+"/login", strings.NewReader(okLogin.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	portalH.ServeHTTP(rec, req)
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/qr/"+qrCreate.QRID {
+		t.Fatalf("expected redirect back to /qr/{id} after mobile login, got %d loc=%q", rec.Code, rec.Header().Get("Location"))
+	}
+	var sessionCookie *http.Cookie
+	for _, c := range rec.Result().Cookies() {
+		if c.Name == "overture_sid" {
+			sessionCookie = c
+		}
+	}
+	if sessionCookie == nil || sessionCookie.Value == "" {
+		t.Fatalf("expected overture_sid session cookie after mobile login")
+	}
+
+	// 7. Phone reloads /qr/{id} WITH active session (even across a fresh Portal handler instance simulating restart!)
+	portalH2 := portal.New(cfg, store, cm, log)
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodGet, "http://192.168.1.18/qr/"+qrCreate.QRID, nil)
+	req.AddCookie(sessionCookie)
+	portalH2.ServeHTTP(rec, req)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "/qr/"+qrCreate.QRID+"/authorize") || !strings.Contains(rec.Body.String(), u.Nickname) {
+		t.Fatalf("expected direct authorization confirmation for logged-in mobile user, got %d", rec.Code)
+	}
+
+	// 8. Phone approves authorization -> console sees "authorized" with nickname
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "http://192.168.1.18/qr/"+qrCreate.QRID+"/authorize", nil)
+	req.AddCookie(sessionCookie)
+	portalH2.ServeHTTP(rec, req)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "Autorización enviada") {
+		t.Fatalf("mobile QR authorize failed: %d", rec.Code)
+	}
+
+	code, st = pollStatus(qrCreate.QRID, qrCreate.QRSecret)
+	if code != 200 || st["status"] != "authorized" || st["nickname"] != u.Nickname {
+		t.Fatalf("expected authorized status with nickname=%q, got %d %+v", u.Nickname, code, st)
+	}
+
+	// 9. Console completion rejects wrong secret, succeeds with valid secret, and exchanges OAuth code
+	rec = httptest.NewRecorder()
+	badComplete := url.Values{"action": {"qr_complete"}, "qr_id": {qrCreate.QRID}, "qr_secret": {"bad"}}
+	req = httptest.NewRequest(http.MethodPost, "https://accounts.nintendo.com/connect/1.0.0/authorize", strings.NewReader(badComplete.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	accH.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected bad qr_secret completion to be rejected (re-render 200), got %d", rec.Code)
+	}
+
+	rec = httptest.NewRecorder()
+	okComplete := url.Values{
+		"action":       {"qr_complete"},
+		"qr_id":        {qrCreate.QRID},
+		"qr_secret":    {qrCreate.QRSecret},
+		"redirect_uri": {"https://evil.example/steal"}, // must be ignored in favor of server-bound redirect_uri!
+	}
+	req = httptest.NewRequest(http.MethodPost, "https://accounts.nintendo.com/connect/1.0.0/authorize", strings.NewReader(okComplete.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	accH.ServeHTTP(rec, req)
+	loc := rec.Header().Get("Location")
+	if rec.Code != http.StatusFound || !strings.HasPrefix(loc, "nintendo://account.nx.sys?") {
+		t.Fatalf("expected 302 nintendo://account.nx.sys redirect on qr_complete, got %d loc=%q", rec.Code, loc)
+	}
+	parsedLoc, _ := url.Parse(loc)
+	if parsedLoc.Query().Get("state") != "qr-state-1" || parsedLoc.Query().Get("code") == "" {
+		t.Fatalf("missing state or code in QR OAuth redirect: %q", loc)
+	}
+
+	// Exchange the QR-issued authorization code for real JWTs + /2.0.0/users/me
+	rec = httptest.NewRecorder()
+	tokForm := url.Values{
+		"grant_type": {"authorization_code"},
+		"code":       {parsedLoc.Query().Get("code")},
+		"client_id":  {"6ffd70c434d303c8"},
+	}
+	req = httptest.NewRequest(http.MethodPost, "https://accounts.nintendo.com/connect/1.0.0/api/token", strings.NewReader(tokForm.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	accH.ServeHTTP(rec, req)
+	var tokResp struct {
+		AccessToken string `json:"access_token"`
+		UserID      string `json:"user_id"`
+	}
+	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &tokResp) != nil || tokResp.UserID != u.NASID {
+		t.Fatalf("token exchange after QR login failed: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// 10. Replay protection: reusing the same QR session MUST fail
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "https://accounts.nintendo.com/connect/1.0.0/authorize", strings.NewReader(okComplete.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	accH.ServeHTTP(rec, req)
+	if rec.Code == http.StatusFound {
+		t.Fatalf("QR session must be single-use and reject replay")
+	}
+
+	// 11. Deny flow & Expiration flow
+	qrDeny, err := store.CreateQRLoginSession(db.QRLoginParams{State: "deny-st"}, 5*time.Minute)
+	if err != nil {
+		t.Fatalf("CreateQRLoginSession deny: %v", err)
+	}
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "http://192.168.1.18/qr/"+qrDeny.ID+"/deny", nil)
+	req.AddCookie(sessionCookie)
+	portalH2.ServeHTTP(rec, req)
+	code, st = pollStatus(qrDeny.ID, qrDeny.ConsoleSecret)
+	if code != 200 || st["status"] != "denied" {
+		t.Fatalf("expected denied status, got %d %+v", code, st)
+	}
+
+	qrExp, err := store.CreateQRLoginSession(db.QRLoginParams{State: "exp-st"}, 5*time.Minute)
+	if err != nil {
+		t.Fatalf("CreateQRLoginSession exp: %v", err)
+	}
+	if err := store.ExpireQRSessionNow(qrExp.ID); err != nil {
+		t.Fatalf("ExpireQRSessionNow: %v", err)
+	}
+	code, st = pollStatus(qrExp.ID, qrExp.ConsoleSecret)
+	if code != 200 || st["status"] != "expired" {
+		t.Fatalf("expected expired status, got %d %+v", code, st)
+	}
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "http://192.168.1.18/qr/"+qrExp.ID+"/authorize", nil)
+	req.AddCookie(sessionCookie)
+	portalH2.ServeHTTP(rec, req)
+	if !strings.Contains(rec.Body.String(), "Solicitud expirada") {
+		t.Fatalf("expected expired page when authorizing expired QR")
+	}
+}

@@ -1810,3 +1810,155 @@ button, input, select {
     display: none;
   }
 }
+
+/* ==========================================================================
+   Mobile QR Authorization View (/qr/{id})
+   ========================================================================== */
+.tz-qr-card {
+  max-width: 500px;
+}
+
+.tz-qr-verify-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  margin-bottom: 16px;
+  border-radius: 16px;
+  background: rgba(5, 48, 71, 0.52);
+  border: 1px solid var(--tz-cyan-ring);
+}
+
+.tz-qr-verify-label {
+  display: block;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--tz-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.tz-qr-verify-code {
+  font-family: var(--tz-font-mono);
+  font-size: 1.15rem;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  color: var(--tz-cyan-text);
+}
+
+.tz-qr-countdown {
+  padding: 5px 10px;
+  border-radius: var(--tz-radius-pill);
+  background: rgba(12, 10, 9, 0.65);
+  border: 1px solid var(--tz-border);
+  font-family: var(--tz-font-mono);
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--tz-fg-soft);
+  white-space: nowrap;
+}
+
+.tz-qr-countdown.is-low {
+  border-color: var(--tz-amber-ring);
+  color: var(--tz-amber-text);
+  background: var(--tz-amber-soft-bg);
+}
+
+.tz-qr-account-box {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px;
+  margin-bottom: 14px;
+  border-radius: 18px;
+  background: rgba(12, 10, 9, 0.58);
+  border: 1px solid var(--tz-border);
+}
+
+.tz-qr-account-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.tz-qr-account-name {
+  font-size: 1rem;
+  font-weight: 800;
+  color: var(--tz-fg);
+  overflow-wrap: anywhere;
+}
+
+.tz-qr-account-meta {
+  font-size: 0.8rem;
+  color: var(--tz-muted);
+  overflow-wrap: anywhere;
+}
+
+.tz-qr-notice {
+  padding: 11px 14px;
+  margin-bottom: 16px;
+  border-radius: 14px;
+  background: rgba(23, 37, 84, 0.36);
+  border: 1px solid var(--tz-blue-ring);
+  color: var(--tz-fg-soft);
+  font-size: 0.84rem;
+  line-height: 1.45;
+}
+
+.tz-qr-notice strong {
+  color: var(--tz-cyan-text);
+  font-family: var(--tz-font-mono);
+}
+
+.tz-qr-state-box {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 16px;
+  margin-bottom: 18px;
+  border-radius: 18px;
+  border: 1px solid var(--tz-border);
+  background: rgba(12, 10, 9, 0.55);
+}
+
+.tz-qr-state-box.is-success {
+  background: rgba(1, 45, 34, 0.62);
+  border-color: var(--tz-primary-badge-ring);
+}
+
+.tz-qr-state-box.is-success .tz-qr-state-icon {
+  color: var(--tz-primary-hover);
+}
+
+.tz-qr-state-box.is-error {
+  background: rgba(69, 10, 10, 0.6);
+  border-color: var(--tz-error-ring);
+}
+
+.tz-qr-state-box.is-error .tz-qr-state-icon {
+  color: var(--tz-error-text);
+}
+
+.tz-qr-state-box strong {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 0.96rem;
+  color: var(--tz-fg);
+}
+
+.tz-qr-state-box p {
+  margin: 0;
+  font-size: 0.86rem;
+  color: var(--tz-fg-soft);
+  line-height: 1.48;
+}
+
+@media (max-width: 520px) {
+  .tz-qr-verify-bar {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .tz-qr-account-box {
+    flex-wrap: wrap;
+  }
+}

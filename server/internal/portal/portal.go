@@ -35,6 +35,7 @@ var (
 	friendsPageTpl = template.Must(template.New("friends.html").Funcs(tplFuncs).ParseFS(webFS, "templates/partials.html", "templates/friends.html"))
 	authPageTpl    = template.Must(template.New("auth.html").Funcs(tplFuncs).ParseFS(webFS, "templates/partials.html", "templates/auth.html"))
 	logsPageTpl    = template.Must(template.New("logs.html").Funcs(tplFuncs).ParseFS(webFS, "templates/partials.html", "templates/logs.html"))
+	qrAuthPageTpl  = template.Must(template.New("qr_auth.html").Funcs(tplFuncs).ParseFS(webFS, "templates/partials.html", "templates/qr_auth.html"))
 )
 
 type Handler struct {
@@ -69,6 +70,10 @@ func (h *Handler) SetCoverUpstream(baseURL string) {
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if strings.HasPrefix(r.URL.Path, "/api/covers/") {
 		h.handleGameCover(w, r)
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, "/qr/") {
+		h.handleQRRoute(w, r)
 		return
 	}
 	switch r.URL.Path {
@@ -157,7 +162,13 @@ func (h *Handler) currentUser(r *http.Request) *db.User {
 	uid, ok := h.sessions[c.Value]
 	h.mu.RUnlock()
 	if !ok {
-		return nil
+		uid, ok = h.store.GetPortalSessionUserID(c.Value)
+		if !ok {
+			return nil
+		}
+		h.mu.Lock()
+		h.sessions[c.Value] = uid
+		h.mu.Unlock()
 	}
 	u, err := h.store.GetUserByID(uid)
 	if err != nil {
@@ -171,6 +182,7 @@ func (h *Handler) setSession(w http.ResponseWriter, userID int64) {
 	h.mu.Lock()
 	h.sessions[sid] = userID
 	h.mu.Unlock()
+	_ = h.store.SavePortalSession(sid, userID, 7*24*time.Hour)
 	http.SetCookie(w, &http.Cookie{
 		Name:     "overture_sid",
 		Value:    sid,
@@ -179,6 +191,14 @@ func (h *Handler) setSession(w http.ResponseWriter, userID int64) {
 		SameSite: http.SameSiteLaxMode,
 		MaxAge:   7 * 86400,
 	})
+}
+
+func sanitizeNextURL(raw, fallback string) string {
+	n := strings.TrimSpace(raw)
+	if n == "" || !strings.HasPrefix(n, "/") || strings.HasPrefix(n, "//") || strings.ContainsAny(n, "\r\n") {
+		return fallback
+	}
+	return n
 }
 
 func (h *Handler) handleHealth(w http.ResponseWriter, _ *http.Request) {
@@ -226,7 +246,7 @@ func (h *Handler) handleRegisterPost(w http.ResponseWriter, r *http.Request) {
 	}
 	h.log.Info("PORTAL", "Nuevo usuario registrado: %s (%s) FC=%s BAAS=%s", u.Username, u.Email, u.FriendCode, u.BAASUserID)
 	h.setSession(w, u.ID)
-	http.Redirect(w, r, "/friends", http.StatusFound)
+	http.Redirect(w, r, sanitizeNextURL(r.FormValue("next"), "/friends"), http.StatusFound)
 }
 
 func (h *Handler) handleLoginPost(w http.ResponseWriter, r *http.Request) {
@@ -240,7 +260,7 @@ func (h *Handler) handleLoginPost(w http.ResponseWriter, r *http.Request) {
 	}
 	h.log.Info("PORTAL", "Login web exitoso: %s", u.Username)
 	h.setSession(w, u.ID)
-	http.Redirect(w, r, "/friends", http.StatusFound)
+	http.Redirect(w, r, sanitizeNextURL(r.FormValue("next"), "/friends"), http.StatusFound)
 }
 
 func (h *Handler) handleLogout(w http.ResponseWriter, r *http.Request) {
@@ -248,9 +268,10 @@ func (h *Handler) handleLogout(w http.ResponseWriter, r *http.Request) {
 		h.mu.Lock()
 		delete(h.sessions, c.Value)
 		h.mu.Unlock()
+		_ = h.store.DeletePortalSession(c.Value)
 	}
 	http.SetCookie(w, &http.Cookie{Name: "overture_sid", Value: "", Path: "/", MaxAge: -1})
-	http.Redirect(w, r, "/login", http.StatusFound)
+	http.Redirect(w, r, sanitizeNextURL(r.URL.Query().Get("next"), "/login"), http.StatusFound)
 }
 
 func (h *Handler) handleAddFriend(w http.ResponseWriter, r *http.Request) {
@@ -433,17 +454,208 @@ func (h *Handler) handleLogsSSE(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) renderAuthPage(w http.ResponseWriter, r *http.Request, mode, errMsg string) {
+	nextVal := r.FormValue("next")
+	if nextVal == "" {
+		nextVal = r.URL.Query().Get("next")
+	}
+	nextSafe := sanitizeNextURL(nextVal, "")
 	data := map[string]any{
 		"ServerName":        h.cfg.Server.Name,
 		"Mode":              mode,
 		"Page":              mode,
 		"ErrorMsg":          errMsg,
+		"Next":              nextSafe,
 		"User":              h.currentUser(r),
 		"HasSearch":         false,
 		"SearchPlaceholder": "",
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_ = authPageTpl.Execute(w, data)
+}
+
+func (h *Handler) handleQRRoute(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
+	w.Header().Set("X-Frame-Options", "DENY")
+
+	trimmed := strings.TrimPrefix(r.URL.Path, "/qr/")
+	parts := strings.Split(strings.Trim(trimmed, "/"), "/")
+	if len(parts) == 0 || parts[0] == "" {
+		h.renderQRPage(w, r, "invalid", nil, "", "")
+		return
+	}
+	qrID := parts[0]
+	action := ""
+	if len(parts) > 1 {
+		action = parts[1]
+	}
+
+	switch {
+	case action == "" && r.Method == http.MethodGet:
+		h.handleQRPageGet(w, r, qrID)
+	case action == "login" && r.Method == http.MethodPost:
+		h.handleQRLoginPost(w, r, qrID)
+	case action == "authorize" && r.Method == http.MethodPost:
+		h.handleQRAuthorizePost(w, r, qrID)
+	case action == "deny" && r.Method == http.MethodPost:
+		h.handleQRDenyPost(w, r, qrID)
+	default:
+		http.Redirect(w, r, "/qr/"+qrID, http.StatusSeeOther)
+	}
+}
+
+func (h *Handler) handleQRPageGet(w http.ResponseWriter, r *http.Request, qrID string) {
+	sess, err := h.store.GetQRLoginSession(qrID)
+	if err != nil {
+		h.log.Warn("PORTAL", "QR no encontrado id=%q", qrID)
+		h.renderQRPage(w, r, "invalid", nil, "", "")
+		return
+	}
+
+	switch sess.Status {
+	case db.QRStatusExpired:
+		h.renderQRPage(w, r, "expired", sess, "", "")
+		return
+	case db.QRStatusCompleted:
+		h.renderQRPage(w, r, "used", sess, "", "")
+		return
+	case db.QRStatusDenied:
+		h.renderQRPage(w, r, "denied", sess, "", "")
+		return
+	case db.QRStatusAuthorized:
+		authName := ""
+		if sess.UserID.Valid {
+			if u, uerr := h.store.GetUserByID(sess.UserID.Int64); uerr == nil && u != nil {
+				authName = u.Nickname
+			}
+		}
+		h.renderQRPage(w, r, "authorized", sess, "", authName)
+		return
+	case db.QRStatusPending:
+		if updated, uerr := h.store.MarkQRSessionScanned(qrID); uerr == nil && updated != nil {
+			sess = updated
+			h.log.Info("PORTAL", "QR escaneado desde navegador movil id=%s... code=%s", sess.ID[:12], sess.UserCode)
+		}
+		if sess.Status == db.QRStatusExpired {
+			h.renderQRPage(w, r, "expired", sess, "", "")
+			return
+		}
+	}
+
+	if h.currentUser(r) != nil {
+		h.renderQRPage(w, r, "confirm", sess, "", "")
+		return
+	}
+	h.renderQRPage(w, r, "login", sess, "", "")
+}
+
+func (h *Handler) handleQRLoginPost(w http.ResponseWriter, r *http.Request, qrID string) {
+	sess, err := h.store.GetQRLoginSession(qrID)
+	if err != nil {
+		h.renderQRPage(w, r, "invalid", nil, "", "")
+		return
+	}
+	if sess.Status == db.QRStatusExpired {
+		h.renderQRPage(w, r, "expired", sess, "", "")
+		return
+	}
+	if sess.Status != db.QRStatusPending && sess.Status != db.QRStatusScanned {
+		h.handleQRPageGet(w, r, qrID)
+		return
+	}
+
+	_ = r.ParseForm()
+	login := strings.TrimSpace(r.FormValue("login"))
+	password := r.FormValue("password")
+	u, uerr := h.store.GetUserByLogin(login)
+	if uerr != nil || !h.store.VerifyPassword(u, password) {
+		h.log.Warn("PORTAL", "Login movil QR fallido para %q (qr=%s...)", login, sess.ID[:12])
+		h.renderQRPage(w, r, "login", sess, "Usuario/correo o contraseña incorrectos.", "")
+		return
+	}
+
+	h.log.Info("PORTAL", "Login movil exitoso en flujo QR user=%s (qr=%s...)", u.Username, sess.ID[:12])
+	h.setSession(w, u.ID)
+	http.Redirect(w, r, "/qr/"+sess.ID, http.StatusSeeOther)
+}
+
+func (h *Handler) handleQRAuthorizePost(w http.ResponseWriter, r *http.Request, qrID string) {
+	me := h.currentUser(r)
+	if me == nil {
+		http.Redirect(w, r, "/qr/"+qrID, http.StatusSeeOther)
+		return
+	}
+
+	sess, err := h.store.AuthorizeQRSession(qrID, me.ID)
+	if err != nil {
+		h.log.Warn("PORTAL", "Autorizacion QR rechazada id=%q user=%s err=%v", qrID, me.Username, err)
+		if sess == nil {
+			h.renderQRPage(w, r, "invalid", nil, "", "")
+			return
+		}
+		switch sess.Status {
+		case db.QRStatusExpired:
+			h.renderQRPage(w, r, "expired", sess, "", "")
+		case db.QRStatusCompleted:
+			h.renderQRPage(w, r, "used", sess, "", "")
+		case db.QRStatusDenied:
+			h.renderQRPage(w, r, "denied", sess, "", "")
+		case db.QRStatusAuthorized:
+			if sess.UserID.Valid && sess.UserID.Int64 == me.ID {
+				h.renderQRPage(w, r, "authorized", sess, "", me.Nickname)
+			} else {
+				h.renderQRPage(w, r, "used", sess, "", "")
+			}
+		default:
+			h.renderQRPage(w, r, "expired", sess, "La solicitud ya no está disponible.", "")
+		}
+		return
+	}
+
+	h.log.Info("PORTAL", "QR login AUTORIZADO desde movil id=%s... code=%s user=%s (id=%d)",
+		sess.ID[:12], sess.UserCode, me.Username, me.ID)
+	h.renderQRPage(w, r, "authorized", sess, "", me.Nickname)
+}
+
+func (h *Handler) handleQRDenyPost(w http.ResponseWriter, r *http.Request, qrID string) {
+	sess, err := h.store.GetQRLoginSession(qrID)
+	if err != nil {
+		h.renderQRPage(w, r, "invalid", nil, "", "")
+		return
+	}
+	if derr := h.store.DenyQRSession(qrID); derr != nil {
+		h.handleQRPageGet(w, r, qrID)
+		return
+	}
+	h.log.Info("PORTAL", "QR login RECHAZADO desde movil id=%s... code=%s", sess.ID[:12], sess.UserCode)
+	h.renderQRPage(w, r, "denied", sess, "", "")
+}
+
+func (h *Handler) renderQRPage(w http.ResponseWriter, r *http.Request, state string, sess *db.QRLoginSession, errMsg, authName string) {
+	var qrID, userCode string
+	var rem int64
+	if sess != nil {
+		qrID = sess.ID
+		userCode = sess.UserCode
+		rem = sess.ExpiresAt - time.Now().Unix()
+		if rem < 0 {
+			rem = 0
+		}
+	}
+	data := map[string]any{
+		"ServerName":        h.cfg.Server.Name,
+		"Page":              "qr",
+		"State":             state,
+		"QRID":              qrID,
+		"UserCode":          userCode,
+		"RemainingSeconds":  rem,
+		"ErrorMsg":          errMsg,
+		"AuthorizedName":    authName,
+		"User":              h.currentUser(r),
+		"HasSearch":         false,
+		"SearchPlaceholder": "",
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_ = qrAuthPageTpl.Execute(w, data)
 }
 
 func (h *Handler) handleFriendsPage(w http.ResponseWriter, r *http.Request) {
