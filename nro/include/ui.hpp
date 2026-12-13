@@ -40,12 +40,28 @@ struct UIRect {
     }
 };
 
+enum class MainStatusPhase {
+    Idle,
+    Working,
+    Switching,
+    Countdown,
+    Error,
+};
+
 struct UIState {
     UIView view = UIView::Main;
     int main_focus = 0;     // 0=Liquid Switch, 1=Ajustes button
     int settings_sel = 0;   // 0=EditIP, 1=TestNetwork, 2=Advanced
     int adv_sel = 0;        // 0..3
     int confirm_sel = 1;    // 0=Cancelar (izq), 1=Aplicar y Reiniciar (der)
+
+    // Inline status shown directly below the main liquid switch (no floating modal)
+    MainStatusPhase main_status_phase = MainStatusPhase::Idle;
+    bool main_status_target_overture = false;
+    std::string main_status_title;
+    std::string main_status_sub;
+    float main_status_progress = 0.0f; // 0..1 (fill during Working/Switching, drain during Countdown)
+    int main_countdown_sec = 0;        // 3, 2, 1, 0
 
     std::string toast_msg;
     bool toast_ok = true;
@@ -107,6 +123,12 @@ private:
     CachedTex tex_btn_exit_{};
     CachedTex tex_main_hints_{};
 
+    // Cached dynamic inline status textures below the main switch (rebuilt only on text/color change)
+    CachedTex tex_inline_title_{};
+    std::string inline_title_key_;
+    CachedTex tex_inline_sub_{};
+    std::string inline_sub_key_;
+
     // Liquid switch animation state
     float anim_mode_t_ = 0.0f;     // 0.0 = Nintendo (red), 1.0 = OvertureNX (cyan)
     float anim_thumb_t_ = 0.0f;    // Smooth spring-like thumb travel [0..1]
@@ -147,6 +169,7 @@ private:
 
     void update_liquid_switch_texture();
     void draw_main_screen(const SystemStatus& st, const UIState& ui);
+    void draw_main_inline_status(const UIState& ui);
 
     void draw_settings_screen(const Config& cfg, const SystemStatus& st, const UIState& ui);
     void draw_settings_header(const Config& cfg, const SystemStatus& st);

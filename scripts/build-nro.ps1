@@ -78,7 +78,7 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 Write-Host "  [NACP] overture-nx.nacp"
-& $NacpTool --create "OvertureNX" "OvertureNX" "1.2.1" $Nacp
+& $NacpTool --create "OvertureNX" "OvertureNX" "1.2.2" $Nacp
 if ($LASTEXITCODE -ne 0) {
     throw "Error creando overture-nx.nacp"
 }

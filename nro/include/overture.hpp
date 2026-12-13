@@ -6,7 +6,7 @@
 
 namespace overture {
 
-constexpr const char* APP_VERSION = "1.2.1";
+constexpr const char* APP_VERSION = "1.2.2";
 constexpr const char* APP_TITLE = "OvertureNX";
 constexpr const char* APP_AUTHOR = "OvertureNX";
 

@@ -224,6 +224,10 @@ void Gui::shutdown() {
     destroy_cached_tex(tex_btn_settings_);
     destroy_cached_tex(tex_btn_exit_);
     destroy_cached_tex(tex_main_hints_);
+    destroy_cached_tex(tex_inline_title_);
+    destroy_cached_tex(tex_inline_sub_);
+    inline_title_key_.clear();
+    inline_sub_key_.clear();
 
     if (switch_tex_) { SDL_DestroyTexture(switch_tex_); switch_tex_ = nullptr; }
     if (glow_tex_)   { SDL_DestroyTexture(glow_tex_);   glow_tex_ = nullptr; }
@@ -848,44 +852,188 @@ void Gui::draw_main_screen(const SystemStatus& /*st*/, const UIState& ui) {
         SDL_RenderCopy(ren_, tex_label_overture_.tex, nullptr, &dst);
     }
 
-    // Top-right discreet Settings button (with gear icon + "Ajustes")
-    {
-        const bool sel = (ui.view == UIView::Main && ui.main_focus == 1);
-        const SDL_Color fill = sel ? SDL_Color{24, 36, 61, 235} : SDL_Color{15, 23, 42, 185};
-        const SDL_Color brd  = sel ? COL_OVERTURE : SDL_Color{51, 65, 85, 195};
-        draw_rounded_rect(settings_btn_rect_.x, settings_btn_rect_.y,
-                          settings_btn_rect_.w, settings_btn_rect_.h,
-                          14, fill, brd, sel ? 2 : 1);
+    // Inline status / progress / countdown directly below the liquid switch
+    draw_main_inline_status(ui);
 
-        const int gear_cx = settings_btn_rect_.x + 26;
-        const int gear_cy = settings_btn_rect_.y + settings_btn_rect_.h / 2;
-        draw_gear_icon(gear_cx, gear_cy, sel ? COL_OVERTURE_LT : COL_TEXT, fill);
+    const bool transition_locked =
+        (ui.main_status_phase == MainStatusPhase::Working ||
+         ui.main_status_phase == MainStatusPhase::Switching ||
+         ui.main_status_phase == MainStatusPhase::Countdown);
 
-        if (tex_btn_settings_.tex) {
-            SDL_Rect td{settings_btn_rect_.x + 48,
-                        settings_btn_rect_.y + (settings_btn_rect_.h - tex_btn_settings_.h) / 2,
-                        tex_btn_settings_.w, tex_btn_settings_.h};
-            SDL_RenderCopy(ren_, tex_btn_settings_.tex, nullptr, &td);
+    if (!transition_locked) {
+        // Top-right discreet Settings button (with gear icon + "Ajustes")
+        {
+            const bool sel = (ui.view == UIView::Main && ui.main_focus == 1);
+            const SDL_Color fill = sel ? SDL_Color{24, 36, 61, 235} : SDL_Color{15, 23, 42, 185};
+            const SDL_Color brd  = sel ? COL_OVERTURE : SDL_Color{51, 65, 85, 195};
+            draw_rounded_rect(settings_btn_rect_.x, settings_btn_rect_.y,
+                              settings_btn_rect_.w, settings_btn_rect_.h,
+                              14, fill, brd, sel ? 2 : 1);
+
+            const int gear_cx = settings_btn_rect_.x + 26;
+            const int gear_cy = settings_btn_rect_.y + settings_btn_rect_.h / 2;
+            draw_gear_icon(gear_cx, gear_cy, sel ? COL_OVERTURE_LT : COL_TEXT, fill);
+
+            if (tex_btn_settings_.tex) {
+                SDL_Rect td{settings_btn_rect_.x + 48,
+                            settings_btn_rect_.y + (settings_btn_rect_.h - tex_btn_settings_.h) / 2,
+                            tex_btn_settings_.w, tex_btn_settings_.h};
+                SDL_RenderCopy(ren_, tex_btn_settings_.tex, nullptr, &td);
+            }
+        }
+
+        // Subtle unobtrusive Joy-Con hint (bottom-left) + discreet [+] Salir button (bottom-right)
+        if (tex_main_hints_.tex) {
+            SDL_SetTextureAlphaMod(tex_main_hints_.tex, 165);
+            SDL_Rect hd{36, SCREEN_H - 26 - tex_main_hints_.h - 8, tex_main_hints_.w, tex_main_hints_.h};
+            SDL_RenderCopy(ren_, tex_main_hints_.tex, nullptr, &hd);
+        }
+
+        {
+            const SDL_Color fill = {15, 23, 42, 165};
+            const SDL_Color brd  = {51, 65, 85, 165};
+            draw_rounded_rect(main_exit_btn_.x, main_exit_btn_.y,
+                              main_exit_btn_.w, main_exit_btn_.h, 12, fill, brd, 1);
+            if (tex_btn_exit_.tex) {
+                SDL_Rect ed{main_exit_btn_.x + (main_exit_btn_.w - tex_btn_exit_.w) / 2,
+                            main_exit_btn_.y + (main_exit_btn_.h - tex_btn_exit_.h) / 2,
+                            tex_btn_exit_.w, tex_btn_exit_.h};
+                SDL_RenderCopy(ren_, tex_btn_exit_.tex, nullptr, &ed);
+            }
         }
     }
+}
 
-    // Subtle unobtrusive Joy-Con hint (bottom-left) + discreet [+] Salir button (bottom-right)
-    if (tex_main_hints_.tex) {
-        SDL_SetTextureAlphaMod(tex_main_hints_.tex, 165);
-        SDL_Rect hd{36, SCREEN_H - 26 - tex_main_hints_.h - 8, tex_main_hints_.w, tex_main_hints_.h};
-        SDL_RenderCopy(ren_, tex_main_hints_.tex, nullptr, &hd);
+void Gui::draw_main_inline_status(const UIState& ui) {
+    if (ui.main_status_phase == MainStatusPhase::Idle) {
+        return;
     }
 
-    {
-        const SDL_Color fill = {15, 23, 42, 165};
-        const SDL_Color brd  = {51, 65, 85, 165};
-        draw_rounded_rect(main_exit_btn_.x, main_exit_btn_.y,
-                          main_exit_btn_.w, main_exit_btn_.h, 12, fill, brd, 1);
-        if (tex_btn_exit_.tex) {
-            SDL_Rect ed{main_exit_btn_.x + (main_exit_btn_.w - tex_btn_exit_.w) / 2,
-                        main_exit_btn_.y + (main_exit_btn_.h - tex_btn_exit_.h) / 2,
-                        tex_btn_exit_.w, tex_btn_exit_.h};
-            SDL_RenderCopy(ren_, tex_btn_exit_.tex, nullptr, &ed);
+    const int cx = SCREEN_W / 2;
+    const bool to_ov = ui.main_status_target_overture;
+    const SDL_Color accent    = to_ov ? COL_OVERTURE : COL_NINTENDO;
+    const SDL_Color accent_lt = to_ov ? COL_OVERTURE_LT : COL_NINTENDO_LT;
+
+    auto ensure_cached = [&](CachedTex& ct, std::string& key_store, const std::string& key,
+                             TTF_Font* font, const std::string& text, SDL_Color col) {
+        if (key_store != key) {
+            destroy_cached_tex(ct);
+            key_store = key;
+            if (!text.empty()) {
+                ct = make_text_tex(font, text, col);
+            }
+        }
+    };
+
+    if (ui.main_status_phase == MainStatusPhase::Working ||
+        ui.main_status_phase == MainStatusPhase::Switching) {
+        const bool is_working = (ui.main_status_phase == MainStatusPhase::Working);
+        const SDL_Color title_col = is_working ? COL_TEXT : accent_lt;
+        std::string tkey = std::string(is_working ? "W|" : "S|") + (to_ov ? "1|" : "0|") + ui.main_status_title;
+        ensure_cached(tex_inline_title_, inline_title_key_, tkey, font_lg_, ui.main_status_title, title_col);
+
+        std::string skey = std::string("SUB|") + ui.main_status_sub;
+        ensure_cached(tex_inline_sub_, inline_sub_key_, skey, font_sm_, ui.main_status_sub, COL_MUTED);
+
+        const int title_y = 472;
+        if (tex_inline_title_.tex) {
+            const int dot_gap = 14;
+            const int dot_r = 5;
+            const int total_w = dot_r * 2 + dot_gap + tex_inline_title_.w;
+            const int start_x = cx - total_w / 2;
+            const int dot_cx = start_x + dot_r;
+            const int dot_cy = title_y + tex_inline_title_.h / 2;
+
+            // Pulsing live indicator dot while working, solid bright dot when switching
+            float pulse = is_working ? (0.55f + 0.45f * std::sin(anim_time_ * 7.5f)) : 1.0f;
+            if (glow_tex_) {
+                SDL_SetTextureColorMod(glow_tex_, accent_lt.r, accent_lt.g, accent_lt.b);
+                SDL_SetTextureAlphaMod(glow_tex_, to_u8(pulse * 170.0f));
+                SDL_Rect dg{dot_cx - 16, dot_cy - 16, 32, 32};
+                SDL_RenderCopy(ren_, glow_tex_, nullptr, &dg);
+            }
+            SDL_Color dot_col = {accent_lt.r, accent_lt.g, accent_lt.b, to_u8(lerpf(120.0f, 255.0f, pulse))};
+            fill_circle(dot_cx, dot_cy, dot_r, dot_col);
+
+            SDL_Rect td{start_x + dot_r * 2 + dot_gap, title_y, tex_inline_title_.w, tex_inline_title_.h};
+            SDL_RenderCopy(ren_, tex_inline_title_.tex, nullptr, &td);
+        }
+
+        // Sleek inline progress bar below the step text
+        const int bar_w = 380;
+        const int bar_h = 8;
+        const int bar_x = cx - bar_w / 2;
+        const int bar_y = 516;
+        draw_rounded_rect(bar_x, bar_y, bar_w, bar_h, 4,
+                          SDL_Color{20, 30, 50, 220}, SDL_Color{51, 65, 85, 165}, 1);
+
+        const float prog = clampf(ui.main_status_progress, 0.0f, 1.0f);
+        const int fill_w = static_cast<int>(std::round((bar_w - 2) * prog));
+        if (fill_w >= 6) {
+            draw_rounded_rect(bar_x + 1, bar_y + 1, fill_w, bar_h - 2, 3, accent, accent, 0);
+            if (glow_tex_) {
+                SDL_SetTextureColorMod(glow_tex_, accent_lt.r, accent_lt.g, accent_lt.b);
+                SDL_SetTextureAlphaMod(glow_tex_, 130);
+                SDL_Rect tip_g{bar_x + fill_w - 18, bar_y - 12, 36, 32};
+                SDL_RenderCopy(ren_, glow_tex_, nullptr, &tip_g);
+            }
+        }
+
+        if (tex_inline_sub_.tex) {
+            SDL_Rect sd{cx - tex_inline_sub_.w / 2, 536, tex_inline_sub_.w, tex_inline_sub_.h};
+            SDL_RenderCopy(ren_, tex_inline_sub_.tex, nullptr, &sd);
+        }
+        return;
+    }
+
+    if (ui.main_status_phase == MainStatusPhase::Countdown) {
+        std::string skey = std::string("CSUB|") + (to_ov ? "1|" : "0|") + ui.main_status_sub;
+        ensure_cached(tex_inline_sub_, inline_sub_key_, skey, font_md_, ui.main_status_sub, accent_lt);
+
+        std::string tkey = std::string("CTIT|") + ui.main_status_title;
+        ensure_cached(tex_inline_title_, inline_title_key_, tkey, font_xl_, ui.main_status_title, COL_TEXT);
+
+        if (tex_inline_sub_.tex) {
+            SDL_Rect sd{cx - tex_inline_sub_.w / 2, 466, tex_inline_sub_.w, tex_inline_sub_.h};
+            SDL_RenderCopy(ren_, tex_inline_sub_.tex, nullptr, &sd);
+        }
+
+        if (tex_inline_title_.tex) {
+            SDL_Rect td{cx - tex_inline_title_.w / 2, 498, tex_inline_title_.w, tex_inline_title_.h};
+            SDL_RenderCopy(ren_, tex_inline_title_.tex, nullptr, &td);
+        }
+
+        // Smooth 3-second countdown bar draining to zero
+        const int bar_w = 380;
+        const int bar_h = 8;
+        const int bar_x = cx - bar_w / 2;
+        const int bar_y = 546;
+        draw_rounded_rect(bar_x, bar_y, bar_w, bar_h, 4,
+                          SDL_Color{20, 30, 50, 220}, SDL_Color{51, 65, 85, 165}, 1);
+
+        const float prog = clampf(ui.main_status_progress, 0.0f, 1.0f);
+        const int fill_w = static_cast<int>(std::round((bar_w - 2) * prog));
+        if (fill_w >= 6) {
+            draw_rounded_rect(bar_x + 1, bar_y + 1, fill_w, bar_h - 2, 3, accent, accent, 0);
+            if (glow_tex_) {
+                SDL_SetTextureColorMod(glow_tex_, accent_lt.r, accent_lt.g, accent_lt.b);
+                SDL_SetTextureAlphaMod(glow_tex_, 140);
+                SDL_Rect tip_g{bar_x + fill_w - 18, bar_y - 12, 36, 32};
+                SDL_RenderCopy(ren_, glow_tex_, nullptr, &tip_g);
+            }
+        }
+        return;
+    }
+
+    if (ui.main_status_phase == MainStatusPhase::Error) {
+        const std::string title = ui.main_status_title.empty() ? "No se pudo completar el cambio" : ui.main_status_title;
+        const int tw = measure_text_w(font_md_, title);
+        draw_text(font_md_, title, cx - tw / 2, 476, COL_NINTENDO_LT);
+
+        if (!ui.main_status_sub.empty()) {
+            const int max_w = 760;
+            const int sw = std::min(measure_text_w(font_sm_, ui.main_status_sub), max_w);
+            draw_text(font_sm_, ui.main_status_sub, cx - sw / 2, 508, COL_MUTED, max_w);
         }
     }
 }
@@ -1257,6 +1405,9 @@ void Gui::render_busy(const Config& cfg, const SystemStatus& st, const UIState& 
 // =========================================================================
 UIAction Gui::handle_touch_tap(int tx, int ty, const SystemStatus& st, UIState& ui) {
     if (ui.view == UIView::Main) {
+        if (ui.main_status_phase == MainStatusPhase::Error) {
+            ui.main_status_phase = MainStatusPhase::Idle;
+        }
         if (main_exit_btn_.contains(tx, ty)) {
             return UIAction::ExitApp;
         }

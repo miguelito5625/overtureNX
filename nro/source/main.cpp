@@ -2,8 +2,11 @@
 #include "ui.hpp"
 
 #include <switch.h>
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <functional>
 #include <string>
 
 using namespace overture;
@@ -104,13 +107,20 @@ bool show_ip_keyboard(const std::string& initial, std::string& out_ip) {
     return true;
 }
 
-OpResult do_activate(const Config& cfg, SystemStatus& st, bool do_reboot) {
-    log_info(">>> Accion: ACTIVAR MODO SERVIDOR PRIVADO (reboot=%d) <<<", do_reboot ? 1 : 0);
+using StepCallback = std::function<void(const std::string& step_msg, float progress)>;
 
+OpResult do_activate(const Config& cfg, SystemStatus& st, bool do_reboot, const StepCallback& on_step = nullptr) {
+    log_info(">>> Accion: ACTIVAR MODO SERVIDOR PRIVADO (reboot=%d) <<<", do_reboot ? 1 : 0);
+    auto report = [&](const std::string& msg, float prog) {
+        if (on_step) on_step(msg, prog);
+    };
+
+    report("Resolviendo IP del servidor...", 0.12f);
     std::string resolved_ip;
     auto r_ip = resolve_server_ip(cfg, resolved_ip);
     if (!r_ip.ok) return r_ip;
 
+    report("Escribiendo reglas dns.mitm (" + resolved_ip + ")...", 0.28f);
     auto r_hosts = write_hosts_active(st.hosts_path, cfg, resolved_ip);
     if (!r_hosts.ok) {
         log_error("Abortando activacion: fallo escritura de hosts (%s). No se modificara exosphere.ini.",
@@ -118,6 +128,7 @@ OpResult do_activate(const Config& cfg, SystemStatus& st, bool do_reboot) {
         return r_hosts;
     }
 
+    report("Instalando parches CA SSL y navegador (.ips)...", 0.48f);
     int ssl_cnt = 0, brw_cnt = 0;
     auto r_patch = install_all_patches(st.base_dir, cfg, ssl_cnt, brw_cnt);
     if (!r_patch.ok) {
@@ -125,14 +136,17 @@ OpResult do_activate(const Config& cfg, SystemStatus& st, bool do_reboot) {
         return r_patch;
     }
 
+    report("Verificando parches BrowserDll...", 0.68f);
     auto brw_rep = inspect_and_autopatch_browser_dll(st.base_dir, cfg);
     brw_cnt += brw_rep.nros_autopatched;
 
     if (cfg.manage_exosphere) {
+        report("Configurando exosphere.ini (blank_prodinfo=0)...", 0.84f);
         auto r_exo = set_blank_prodinfo_value(cfg.target_nand, 0);
         if (!r_exo.ok) return r_exo;
     }
 
+    report("Recargando dns.mitm en caliente...", 0.94f);
     if (cfg.enable_dns_mitm_debug_log) {
         set_dns_debug_log_setting(true);
     }
@@ -155,21 +169,28 @@ OpResult do_activate(const Config& cfg, SystemStatus& st, bool do_reboot) {
     return {true, "Activado -> " + resolved_ip + " (" + std::to_string(ssl_cnt) + " SSL, " + std::to_string(brw_cnt) + " Brw, +" + std::to_string(brw_rep.nros_autopatched) + " auto)"};
 }
 
-OpResult do_deactivate(const Config& cfg, SystemStatus& st, bool do_reboot) {
+OpResult do_deactivate(const Config& cfg, SystemStatus& st, bool do_reboot, const StepCallback& on_step = nullptr) {
     log_info(">>> Accion: VOLVER A MODO OFFLINE SEGURO (reboot=%d) <<<", do_reboot ? 1 : 0);
+    auto report = [&](const std::string& msg, float prog) {
+        if (on_step) on_step(msg, prog);
+    };
 
     if (cfg.manage_exosphere) {
+        report("Restaurando exosphere.ini (blank_prodinfo=1)...", 0.20f);
         auto r_exo = set_blank_prodinfo_value(cfg.target_nand, 1);
         if (!r_exo.ok) return r_exo;
     }
 
+    report("Restaurando reglas dns.mitm (Modo Offline)...", 0.46f);
     auto r_hosts = write_hosts_offline(st.hosts_path, cfg);
     if (!r_hosts.ok) return r_hosts;
 
+    report("Eliminando parches CA (.ips)...", 0.72f);
     int ssl_rm = 0, brw_rm = 0;
     remove_all_patches(ssl_rm, brw_rm);
     set_dns_debug_log_setting(false);
 
+    report("Recargando dns.mitm en caliente...", 0.92f);
     reload_dns_mitm_live();
     refresh_status(cfg, st);
 
@@ -186,6 +207,136 @@ OpResult do_deactivate(const Config& cfg, SystemStatus& st, bool do_reboot) {
     }
 
     return {true, "Modo OFFLINE seguro aplicado (blank_prodinfo=1, parches eliminados)."};
+}
+
+// Inline switch flow:
+// 1) Shows live progress steps directly below the switch (no floating busy modal)
+// 2) Once finished, plays the liquid switch transition animation between Nintendo <-> OvertureNX
+// 3) Plays a 3-second countdown directly below the switch before rebooting
+bool run_main_switch_transition(Gui& gui, const Config& cfg, SystemStatus& st, UIState& ui,
+                                bool to_overture, Uint32& last_ticks) {
+    const bool initial_visual_mode = st.active_mode;
+
+    auto pump_frames = [&](float duration_sec, bool visual_mode,
+                           std::function<void(float elapsed)> per_frame = nullptr) -> bool {
+        const Uint32 start_ticks = SDL_GetTicks();
+        last_ticks = start_ticks;
+        while (true) {
+            if (!appletMainLoop()) return false;
+            const Uint32 now = SDL_GetTicks();
+            float dt = static_cast<float>(now - last_ticks) / 1000.0f;
+            last_ticks = now;
+            const float elapsed = static_cast<float>(now - start_ticks) / 1000.0f;
+
+            if (per_frame) {
+                per_frame(elapsed);
+            }
+            gui.update_animation(dt, visual_mode);
+            gui.render(cfg, st, ui);
+
+            if (elapsed >= duration_sec) {
+                break;
+            }
+            if (!gui.is_vsync_enabled()) {
+                svcSleepThread(16'000'000ULL);
+            }
+        }
+        return true;
+    };
+
+    // Phase 1: Execute configuration steps while showing live status below the switch
+    ui.view = UIView::Main;
+    ui.main_status_phase = MainStatusPhase::Working;
+    ui.main_status_target_overture = to_overture;
+    ui.main_status_sub = to_overture
+        ? "Aplicando configuración de OvertureNX — no apagues la consola"
+        : "Restaurando modo Nintendo — no apagues la consola";
+    ui.main_status_progress = 0.05f;
+
+    bool aborted_by_applet = false;
+    StepCallback on_step = [&](const std::string& step_msg, float progress) {
+        if (aborted_by_applet) return;
+        ui.main_status_title = step_msg;
+        ui.main_status_progress = progress;
+        if (!pump_frames(0.18f, initial_visual_mode)) {
+            aborted_by_applet = true;
+        }
+    };
+
+    OpResult res = to_overture
+        ? do_activate(cfg, st, false, on_step)
+        : do_deactivate(cfg, st, false, on_step);
+
+    if (aborted_by_applet) {
+        return false;
+    }
+
+    ui.toast_msg = res.message;
+    ui.toast_ok = res.ok;
+    ui.has_net_res = false;
+
+    if (!res.ok) {
+        refresh_status(cfg, st);
+        ui.main_status_phase = MainStatusPhase::Error;
+        ui.main_status_title = "No se pudo completar el cambio";
+        ui.main_status_sub = res.message;
+        ui.main_status_progress = 0.0f;
+        return true;
+    }
+
+    // Phase 2: Play the liquid switch animation to the newly applied option
+    const bool final_visual_mode = st.active_mode;
+    ui.main_status_phase = MainStatusPhase::Switching;
+    ui.main_status_title = to_overture ? "Cambiando a OvertureNX..." : "Cambiando a Nintendo...";
+    ui.main_status_sub = "Configuración aplicada correctamente";
+    ui.main_status_progress = 1.0f;
+
+    if (!pump_frames(1.15f, final_visual_mode, [&](float elapsed) {
+            if (elapsed >= 0.65f) {
+                ui.main_status_title = to_overture ? "¡OvertureNX activado!" : "¡Modo Nintendo restaurado!";
+            }
+        })) {
+        return false;
+    }
+
+    // Phase 3: 3-second countdown directly below the switch before rebooting
+    constexpr float kCountdownSec = 3.0f;
+    ui.main_status_phase = MainStatusPhase::Countdown;
+    ui.main_status_sub = to_overture ? "Modo OvertureNX listo" : "Modo Nintendo (Offline) listo";
+
+    if (!pump_frames(kCountdownSec, final_visual_mode, [&](float elapsed) {
+            float rem = std::max(0.0f, kCountdownSec - elapsed);
+            int sec = std::max(1, static_cast<int>(std::ceil(rem)));
+            ui.main_countdown_sec = sec;
+            ui.main_status_title = "Reiniciando consola en " + std::to_string(sec) + "...";
+            ui.main_status_progress = rem / kCountdownSec;
+        })) {
+        return false;
+    }
+
+    // Final rebooting frame
+    ui.main_countdown_sec = 0;
+    ui.main_status_title = "Reiniciando consola...";
+    ui.main_status_progress = 0.0f;
+    gui.update_animation(0.016f, final_visual_mode);
+    gui.render(cfg, st, ui);
+
+    log_info("Reiniciando consola (%s) tras cuenta regresiva via spsmShutdown(true)...",
+             to_overture ? "OvertureNX" : "Nintendo/Offline");
+    log_close();
+    svcSleepThread(200'000'000ULL);
+
+    Result rc = spsmShutdown(true);
+    if (R_FAILED(rc)) {
+        log_init(st.log_path);
+        log_error("spsmShutdown(true) fallo: 0x%x. Reinicia manualmente.", rc);
+        ui.main_status_phase = MainStatusPhase::Error;
+        ui.main_status_title = "Cambios aplicados, pero falló el reinicio";
+        ui.main_status_sub = "Reinicia la consola manualmente para aplicar el cambio.";
+        ui.toast_msg = "Cambios aplicados pero fallo el reinicio. Reinicia manualmente.";
+        ui.toast_ok = false;
+    }
+    return true;
 }
 
 } // namespace
@@ -251,24 +402,16 @@ int main(int argc, char* argv[]) {
                 return false;
 
             case UIAction::ActivateReboot: {
-                gui.trigger_slosh();
-                gui.render_busy(cfg, st, ui, "Aplicando Red Privada y reiniciando...");
-                auto r = do_activate(cfg, st, true);
-                ui.toast_msg = r.message;
-                ui.toast_ok = r.ok;
-                ui.has_net_res = false;
+                bool keep_running = run_main_switch_transition(gui, cfg, st, ui, true, last_ticks);
+                prev_touch = false;
                 dirty = true;
-                break;
+                return keep_running;
             }
             case UIAction::OfflineReboot: {
-                gui.trigger_slosh();
-                gui.render_busy(cfg, st, ui, "Restaurando Modo Offline y reiniciando...");
-                auto r = do_deactivate(cfg, st, true);
-                ui.toast_msg = r.message;
-                ui.toast_ok = r.ok;
-                ui.has_net_res = false;
+                bool keep_running = run_main_switch_transition(gui, cfg, st, ui, false, last_ticks);
+                prev_touch = false;
                 dirty = true;
-                break;
+                return keep_running;
             }
             case UIAction::EditIP: {
                 std::string new_ip;
@@ -334,6 +477,9 @@ int main(int argc, char* argv[]) {
             case UIAction::CloseSettings:
             case UIAction::OpenAdvanced:
             case UIAction::CloseModal:
+                if (ui.main_status_phase == MainStatusPhase::Error) {
+                    ui.main_status_phase = MainStatusPhase::Idle;
+                }
                 dirty = true;
                 break;
             default:
@@ -382,6 +528,10 @@ int main(int argc, char* argv[]) {
         }
 
         if (ui.view == UIView::Main) {
+            if (kDown && ui.main_status_phase == MainStatusPhase::Error) {
+                ui.main_status_phase = MainStatusPhase::Idle;
+                dirty = true;
+            }
             if (kDown & (HidNpadButton_Left | HidNpadButton_StickLLeft)) {
                 ui.main_focus = 0;
                 if (st.active_mode) {
