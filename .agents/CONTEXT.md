@@ -3,7 +3,7 @@
 ## 1. Visión General
 OvertureNX implementa una red online privada para Nintendo Switch basada en [plan.md](../plan.md), compuesta por:
 - **Cliente Homebrew (`nro/` -> `overture-nx.nro`):** C++17 compilado con `C:\devkitPro\devkitA64` + `libnx`. Lee `config.json` desde su propia carpeta (`argv[0]`), aplica `dns.mitm`, copia parches `.ips` (SSL + Browser), gestiona `exosphere.ini` de forma segura, habilita logs de depuración y permite probar conectividad con el servidor Go antes/después de reiniciar.
-- **Servidor Privado (`server/` -> `overture-server.exe`):** Go 1.26+, SQLite puro (`modernc.org/sqlite`, sin CGO), escucha en:
+- **Servidor Privado (`server/` -> `overture-server.exe` y `overture-server` Linux):** Go 1.26+, SQLite puro (`modernc.org/sqlite`, sin CGO), escucha en:
   - `TCP :80` — HTTP (`ctest.cdn.nintendo.net`, `ctest-dl-lp1`, `ctest-ul-lp1`, `/health`, redirección HTTPS al portal).
   - `TCP :443` — Enrutador TLS/SNI (`internal/sni`) que despacha:
     - Portal Web (`internal/portal`): registro, login, dashboard en vivo (SSE `/api/presence/stream`), gestión de amigos, visor de logs.
@@ -27,7 +27,7 @@ OvertureNX/
 │       └── overture-dev/SKILL.md    # Runbook de compilación, pruebas y análisis de logs
 ├── scripts/
 │   ├── build-nro.ps1                # Compila overture-nx.nro con C:\devkitPro y empaqueta dist/
-│   └── build-server.ps1             # Ejecuta tests y compila overture-server.exe
+│   └── build-server.ps1             # Ejecuta tests y compila overture-server.exe (Windows) y overture-server (Linux amd64)
 ├── nro/                             # Código fuente C++ del cliente homebrew (.nro)
 │   ├── source/                      # main.cpp, config.*, dns_mitm.*, patches.*, exosphere.*, net_test.*, logger.*
 │   ├── include/                     # Cabeceras + nlohmann/json.hpp
@@ -55,7 +55,8 @@ OvertureNX/
 │       └── nncs/                    # NAT Check UDP (10025/10125) + Relé UDP (10200)
 └── dist/
     ├── switch/overture-nx/          # Carpeta lista para copiar a sdmc:/switch/overture-nx/
-    └── server/                      # Binario overture-server.exe + config.yaml + data/ + web/
+    ├── server/                      # Windows: overture-server.exe + config.yaml + data/ + logs/ + certs/
+    └── server-linux/                # Linux amd64 (CGO_ENABLED=0): overture-server + config.yaml + data/ + logs/ + certs/ (listo para ejecutar)
 ```
 
 ## 3. Entorno Local de Compilación (Windows)
@@ -64,7 +65,7 @@ OvertureNX/
   - SDK: `C:\devkitPro\libnx` (`-specs=C:/devkitPro/libnx/switch.specs`)
   - Herramientas: `C:\devkitPro\tools\bin\nacptool.exe`, `elf2nro.exe`
   - Nota: NO hay MSYS2 instalado; usar `scripts/build-nro.ps1` en PowerShell.
-- **Go:** `go1.26.5 windows/amd64` (sin CGO; SQLite con `modernc.org/sqlite`).
+- **Go:** `go1.26.5 windows/amd64` (sin CGO; SQLite con `modernc.org/sqlite`). `scripts/build-server.ps1` compila obligatoriamente **ambos** binarios en cada cambio al servidor: `dist/server/overture-server.exe` (`GOOS=windows GOARCH=amd64 CGO_ENABLED=0`) y `dist/server-linux/overture-server` (`GOOS=linux GOARCH=amd64 CGO_ENABLED=0`) dentro de una carpeta autocontenida lista para ejecutar en Linux.
 
 ## 4. Detalles Críticos de Protocolos (Verificados contra NintendoClients & Atmosphère)
 

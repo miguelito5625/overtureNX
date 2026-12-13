@@ -14,7 +14,9 @@ Al iniciar cualquier sesión o tarea en este repositorio, **LEE SIEMPRE PRIMERO*
 
 1. **Ciclo iterativo con hardware real:**
    - Después de CADA cambio al cliente Switch (`nro/`), **compila inmediatamente `overture-nx.nro`** usando `scripts/build-nro.ps1`, copia el artefacto a `dist/switch/overture-nx/overture-nx.nro` y pide al usuario probarlo en su Switch y devolver los logs.
-   - Después de CADA cambio al servidor Go (`server/`), ejecuta `go test ./...` y compila `dist/server/overture-server.exe`.
+   - Después de CADA cambio al servidor Go (`server/`), ejecuta `scripts/build-server.ps1` (`go test ./...`) y compila **AMBOS binarios**:
+     - Windows (`windows/amd64`): `dist/server/overture-server.exe`
+     - Linux (`linux/amd64`, `CGO_ENABLED=0`): `dist/server-linux/overture-server` (carpeta `dist/server-linux/` completa con `config.yaml`, `data/titles.json`, `logs/` y `certs/`, lista solo para copiar y ejecutar en Linux).
    - **Actualiza `.agents/STATE.md`** al finalizar cada iteración (qué cambió, qué versión se compiló, qué falta probar).
 
 2. **Logging obligatorio y forense:**

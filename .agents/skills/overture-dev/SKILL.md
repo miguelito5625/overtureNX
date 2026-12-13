@@ -26,14 +26,15 @@ Verifica que:
 - Existe `dist\switch\overture-nx\overture-nx.nro` actualizado.
 - Existen `dist\switch\overture-nx\config.json`, `patches\ssl\*.ips` y `patches\browser\*.ips`.
 
-## 3. Probar y compilar el servidor Go
+## 3. Probar y compilar el servidor Go (Windows + Linux)
 Ejecuta desde la raíz del repositorio:
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\scripts\build-server.ps1
 ```
 Verifica que:
 - `go test ./...` pasa al 100%.
-- Existe `dist\server\overture-server.exe`.
+- Existe `dist\server\overture-server.exe` (`windows/amd64`).
+- Existe `dist\server-linux\overture-server` (`linux/amd64`, `CGO_ENABLED=0`) junto con `dist\server-linux\config.yaml`, `dist\server-linux\data\titles.json`, `logs\` y `certs\`, listo para ejecutar directamente en Linux (`chmod +x overture-server && sudo ./overture-server`).
 
 ## 4. Después de cada cambio
 1. **Limpia siempre el log del servidor** (`dist\server\logs\server.log`, truncándolo a 0 bytes) al terminar de revisar y corregir los errores, para evitar que crezca demasiado entre pruebas.

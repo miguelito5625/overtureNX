@@ -1,6 +1,6 @@
 # Estado del Proyecto — OvertureNX
 
-> Última actualización: 2026-12-12 (Corregida la presencia en vivo de `/friends`: reinicio a `OFFLINE` al arrancar el servidor, expiración automática por inactividad de 2 min con notificación SSE, limpieza de `title_id`/sala al salir de `PLAYING`, seguimiento de sesiones NEX activas con heartbeat y timeout de socket de 90s; tests PASS y `dist/server/overture-server.exe` recompilado. Por petición del usuario, **no agregar más entradas de historial de pruebas a este archivo de momento** para evitar que crezca.)
+> Última actualización: 2026-12-12 (Añadida regla obligatoria en `.agents/` y `AGENTS.md` + actualizado `scripts/build-server.ps1` para compilar siempre **Windows** `dist/server/overture-server.exe` y **Linux amd64** `dist/server-linux/overture-server` listo para ejecutar en Linux en cada cambio al servidor Go; tests PASS y ambos binarios compilados. Por petición del usuario, **no agregar más entradas de historial de pruebas a este archivo de momento** para evitar que crezca.)
 
 ## Resumen de Fases (`plan.md`)
 
