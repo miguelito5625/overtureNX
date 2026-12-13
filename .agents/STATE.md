@@ -1,6 +1,6 @@
 # Estado del Proyecto — OvertureNX
 
-> Última actualización: 2026-12-13 (Interfaz principal de `overture-nx.nro` v1.2.2 mejorada: tras confirmar el aviso del switch principal ya no muestra ventana flotante `busy`, sino el progreso paso a paso debajo del switch líquido, al terminar ejecuta la animación de switcheo Nintendo ↔ OvertureNX y luego una cuenta regresiva de 3 segundos antes de reiniciar; `overture-nx.nro` recompilado con 0 warnings. Historial de pruebas congelado por petición del usuario.)
+> Última actualización: 2026-12-13 (Interfaz principal de `overture-nx.nro` v1.2.2 mejorada: tras confirmar el aviso del switch principal ya no muestra ventana flotante `busy`, sino el progreso paso a paso debajo del switch líquido, al terminar ejecuta la animación de switcheo Nintendo ↔ OvertureNX y luego una cuenta regresiva de 3 segundos antes de reiniciar; `overture-nx.nro` recompilado con 0 warnings, copiado y verificado SHA256 en microSD `D:\switch\overture-nx\overture-nx.nro`, y guardada regla de despliegue automático a microSD en `.agents/`. Historial de pruebas congelado por petición del usuario.)
 
 ## Resumen de Fases (`plan.md`)
 

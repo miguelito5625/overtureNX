@@ -26,6 +26,22 @@ Verifica que:
 - Existe `dist\switch\overture-nx\overture-nx.nro` actualizado.
 - Existen `dist\switch\overture-nx\config.json`, `patches\ssl\*.ips` y `patches\browser\*.ips`.
 
+### 2.1 Despliegue automático a la microSD (OBLIGATORIO verificar siempre)
+Después de compilar o modificar cualquier archivo destinado a la Switch (`overture-nx.nro`, parches `.ips`, etc.), **comprueba SIEMPRE si la microSD está conectada** buscando una unidad con `atmosphere\` o `switch\overture-nx\` (habitualmente `D:\`):
+```powershell
+Get-PSDrive -PSProvider FileSystem | Where-Object { $_.Root -ne 'C:\' } | ForEach-Object {
+    $r = $_.Root
+    if ((Test-Path (Join-Path $r 'atmosphere')) -or (Test-Path (Join-Path $r 'switch\overture-nx'))) { $r }
+}
+```
+Si se detecta la microSD (p. ej. `D:\`):
+1. Copia los archivos modificados a la microSD:
+   - `dist\switch\overture-nx\overture-nx.nro` -> `<SD>\switch\overture-nx\overture-nx.nro`
+   - Si se modificaron parches `.ips`, copia `dist\switch\overture-nx\patches\ssl\*.ips` -> `<SD>\switch\overture-nx\patches\ssl\` y `patches\browser\*.ips` -> `<SD>\switch\overture-nx\patches\browser\` (y si corresponde a los directorios activos de Atmosphère).
+   - **NUNCA sobrescribas `<SD>\switch\overture-nx\config.json`** si ya existe (contiene la IP/configuración del usuario), salvo petición expresa; puedes actualizar `config.example.json`.
+2. Verifica con `Get-FileHash` (SHA256) que el archivo copiado en la microSD coincide exactamente con `dist\switch\overture-nx\`.
+3. Informa al usuario si los archivos ya fueron copiados a la microSD o si la microSD no estaba conectada.
+
 ## 3. Probar y compilar el servidor Go (Windows + Linux)
 Ejecuta desde la raíz del repositorio:
 ```powershell
@@ -46,6 +62,6 @@ Verifica que:
    - Haz `git add` + `git commit` con un mensaje claro y descriptivo.
    - Ejecuta `git push github main` (`https://github.com/miguelito5625/overtureNX.git`) y `git push gitlab main` (`https://gitlab.com/plusware-group/overturenx.git`), usando Git Credential Manager (`credential.helper = manager`, sin tokens en comandos ni URLs).
 4. En tu respuesta al usuario, indícale claramente:
-   - Qué archivo(s) copiar a la microSD (o si reiniciar `overture-server.exe`).
+   - Si la microSD estaba conectada y los archivos ya se copiaron automáticamente (indicando la unidad y ruta exacta), o qué archivo(s) copiar manualmente si no estaba conectada (y si debe reiniciar `overture-server.exe`).
    - Qué acción probar en la Switch.
    - Qué archivos de log devolverte si ocurre algún fallo (`overture.log`, `server.log`, `dns_mitm_startup.log`).

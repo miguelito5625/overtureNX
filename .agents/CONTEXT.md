@@ -66,6 +66,7 @@ OvertureNX/
   - Herramientas: `C:\devkitPro\tools\bin\nacptool.exe`, `elf2nro.exe`
   - Nota: NO hay MSYS2 instalado; usar `scripts/build-nro.ps1` en PowerShell.
 - **Go:** `go1.26.5 windows/amd64` (sin CGO; SQLite con `modernc.org/sqlite`). `scripts/build-server.ps1` compila obligatoriamente **ambos** binarios en cada cambio al servidor: `dist/server/overture-server.exe` (`GOOS=windows GOARCH=amd64 CGO_ENABLED=0`) y `dist/server-linux/overture-server` (`GOOS=linux GOARCH=amd64 CGO_ENABLED=0`) dentro de una carpeta autocontenida lista para ejecutar en Linux.
+- **microSD de la Switch (despliegue automático):** Cuando se modifiquen archivos de la Switch (`nro/`, `.ips`, etc.), verificar siempre si la microSD está montada en el PC (unidad distinta de `C:\` con `atmosphere\` o `switch\overture-nx\`, habitualmente `D:\`) y copiar automáticamente los artefactos modificados (`overture-nx.nro`, parches `.ips`) verificando hash SHA256, sin sobrescribir el `config.json` del usuario en la microSD.
 
 ## 4. Detalles Críticos de Protocolos (Verificados contra NintendoClients & Atmosphère)
 
