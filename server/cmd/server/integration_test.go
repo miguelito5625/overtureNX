@@ -6,6 +6,9 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"image"
+	"image/color"
+	"image/jpeg"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -403,12 +406,101 @@ func TestSwitchAuthBAASAndPortalFlow(t *testing.T) {
 		t.Fatalf("bvc GET must return 404 'Not found\\n', got %d body=%q", rec.Code, rec.Body.String())
 	}
 
-	// 7. Portal /health & /api/presence check
+	// 7. Portal /health, /api/presence, /friends & /api/covers check
 	portalH := portal.New(cfg, store, cm, log)
 	rec = httptest.NewRecorder()
 	portalH.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "https://127.0.0.1/health", nil))
 	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"status":"ok"`) {
 		t.Fatalf("portal health failed: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// Verify /api/presence exposes cover URLs only for PLAYING users with a valid game title_id
+	rec = httptest.NewRecorder()
+	portalH.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/presence", nil))
+	if rec.Code != 200 {
+		t.Fatalf("portal /api/presence failed: %d", rec.Code)
+	}
+	var presList []struct {
+		UserID       int64  `json:"user_id"`
+		State        string `json:"state"`
+		GameCoverURL string `json:"game_cover_url"`
+		GameIconURL  string `json:"game_icon_url"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &presList); err != nil {
+		t.Fatalf("decode /api/presence: %v", err)
+	}
+	var sawPlayingCover, sawOfflineNoCover bool
+	for _, p := range presList {
+		if p.UserID == u1.ID && p.State == "PLAYING" &&
+			p.GameCoverURL == "/api/covers/0100152000022000" &&
+			p.GameIconURL == "/api/covers/0100152000022000?type=icon" {
+			sawPlayingCover = true
+		}
+		if p.UserID == u2.ID && p.State == "OFFLINE" && p.GameCoverURL == "" && p.GameIconURL == "" {
+			sawOfflineNoCover = true
+		}
+	}
+	if !sawPlayingCover || !sawOfflineNoCover {
+		t.Fatalf("unexpected presence cover URLs: %s", rec.Body.String())
+	}
+
+	// Verify /friends SSR HTML renders cover markup for PLAYING card
+	rec = httptest.NewRecorder()
+	portalH.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://127.0.0.1/friends", nil))
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `src="/api/covers/0100152000022000"`) || !strings.Contains(rec.Body.String(), `has-cover`) {
+		t.Fatalf("portal /friends missing cover art markup: code=%d", rec.Code)
+	}
+
+	// Verify /api/covers/{title_id} fetches, validates JPEG, caches to disk, and serves offline afterwards
+	var sampleJPG bytes.Buffer
+	img := image.NewRGBA(image.Rect(0, 0, 64, 36))
+	for y := 0; y < 36; y++ {
+		for x := 0; x < 64; x++ {
+			img.SetRGBA(x, y, color.RGBA{R: 10, G: 179, B: 121, A: 255})
+		}
+	}
+	if err := jpeg.Encode(&sampleJPG, img, &jpeg.Options{Quality: 85}); err != nil {
+		t.Fatalf("jpeg.Encode: %v", err)
+	}
+	upstreamHits := 0
+	mockCovers := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		upstreamHits++
+		if strings.Contains(r.URL.Path, "0100152000022000") {
+			w.Header().Set("Content-Type", "image/jpeg")
+			_, _ = w.Write(sampleJPG.Bytes())
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	portalH.SetCoverUpstream(mockCovers.URL)
+
+	rec = httptest.NewRecorder()
+	portalH.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/covers/0100152000022000", nil))
+	if rec.Code != 200 || rec.Header().Get("Content-Type") != "image/jpeg" || rec.Body.Len() < 256 {
+		t.Fatalf("cover banner fetch failed: code=%d ct=%q len=%d", rec.Code, rec.Header().Get("Content-Type"), rec.Body.Len())
+	}
+	rec = httptest.NewRecorder()
+	portalH.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/covers/0100152000022000?type=icon", nil))
+	if rec.Code != 200 || rec.Header().Get("Content-Type") != "image/jpeg" || rec.Body.Len() < 256 {
+		t.Fatalf("cover icon fetch failed: code=%d ct=%q len=%d", rec.Code, rec.Header().Get("Content-Type"), rec.Body.Len())
+	}
+	hitsBeforeClose := upstreamHits
+	mockCovers.Close()
+
+	// Must still serve cached banner from disk even with upstream offline
+	rec = httptest.NewRecorder()
+	portalH.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/covers/0100152000022000", nil))
+	if rec.Code != 200 || upstreamHits != hitsBeforeClose {
+		t.Fatalf("expected disk cache hit for banner: code=%d hits=%d->%d", rec.Code, hitsBeforeClose, upstreamHits)
+	}
+
+	// Reject system titles & invalid paths
+	for _, badPath := range []string{"/api/covers/0100000000001000", "/api/covers/not-a-title", "/api/covers/..%2Fsecret"} {
+		rec = httptest.NewRecorder()
+		portalH.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://127.0.0.1"+badPath, nil))
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("expected 404 for %s, got %d", badPath, rec.Code)
+		}
 	}
 }
 

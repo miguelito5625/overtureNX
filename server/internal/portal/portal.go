@@ -38,10 +38,11 @@ var (
 )
 
 type Handler struct {
-	cfg   *config.Config
-	store *db.Store
-	certs *certs.Manager
-	log   *logging.Logger
+	cfg    *config.Config
+	store  *db.Store
+	certs  *certs.Manager
+	log    *logging.Logger
+	covers *coverCache
 
 	mu       sync.RWMutex
 	sessions map[string]int64 // cookie token -> userID
@@ -53,11 +54,23 @@ func New(cfg *config.Config, store *db.Store, cm *certs.Manager, log *logging.Lo
 		store:    store,
 		certs:    cm,
 		log:      log,
+		covers:   newCoverCache(cfg.Database.Path),
 		sessions: make(map[string]int64),
 	}
 }
 
+// SetCoverUpstream overrides the upstream cover base URL (used in automated tests).
+func (h *Handler) SetCoverUpstream(baseURL string) {
+	if h.covers != nil {
+		h.covers.upstreamBase = baseURL
+	}
+}
+
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if strings.HasPrefix(r.URL.Path, "/api/covers/") {
+		h.handleGameCover(w, r)
+		return
+	}
 	switch r.URL.Path {
 	case "/assets/themezer.css":
 		h.serveEmbeddedAsset(w, "assets/themezer.css", "text/css; charset=utf-8")
@@ -287,8 +300,10 @@ func (h *Handler) handleDeclineFriend(w http.ResponseWriter, r *http.Request) {
 
 type enrichedPresence struct {
 	db.Presence
-	GameName string `json:"game_name"`
-	GameIcon string `json:"game_icon"`
+	GameName     string `json:"game_name"`
+	GameIcon     string `json:"game_icon"`
+	GameCoverURL string `json:"game_cover_url,omitempty"`
+	GameIconURL  string `json:"game_icon_url,omitempty"`
 }
 
 func (h *Handler) enrichPresence(p db.Presence) enrichedPresence {
@@ -317,11 +332,18 @@ func (h *Handler) enrichPresence(p db.Presence) enrichedPresence {
 			info = config.TitleInfo{Name: "Desconectado", Short: "OFF", Icon: "⚫"}
 		}
 	}
-	return enrichedPresence{
+	ep := enrichedPresence{
 		Presence: p,
 		GameName: info.Name,
 		GameIcon: info.Icon,
 	}
+	if p.State == "PLAYING" {
+		if tid, ok := normalizeGameTitleID(p.TitleID); ok {
+			ep.GameCoverURL = "/api/covers/" + tid
+			ep.GameIconURL = "/api/covers/" + tid + "?type=icon"
+		}
+	}
+	return ep
 }
 
 func (h *Handler) handleAPIPresence(w http.ResponseWriter, _ *http.Request) {

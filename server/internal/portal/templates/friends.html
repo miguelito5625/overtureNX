@@ -193,10 +193,19 @@
           <div id="grid" class="tz-player-grid">
             {{range .Presence}}
             <article class="tz-player-card" data-uid="{{.UserID}}" data-state="{{.State}}">
-              <div class="tz-card-media tz-media-{{.State}}">
+              <div class="tz-card-media tz-media-{{.State}}{{if .GameCoverURL}} has-cover{{end}}">
+                {{if .GameCoverURL}}
+                <img class="tz-card-cover-img" src="{{.GameCoverURL}}" alt="Carátula de {{.GameName}}" loading="lazy" decoding="async" onerror="this.parentElement.classList.remove('has-cover');this.remove();">
+                <div class="tz-card-cover-scrim" aria-hidden="true"></div>
+                {{end}}
                 <div class="tz-card-media-top">
-                  <div class="tz-game-emblem" aria-hidden="true">{{if .GameIcon}}{{.GameIcon}}{{else}}🎮{{end}}</div>
-                  <span class="tz-badge tz-badge-{{.State}}">{{.State}}</span>
+                  <div class="tz-game-emblem{{if .GameIconURL}} has-icon{{end}}" aria-hidden="true">
+                    {{if .GameIconURL}}
+                    <img class="tz-game-icon-img" src="{{.GameIconURL}}" alt="" loading="lazy" decoding="async" onerror="this.parentElement.classList.remove('has-icon');this.remove();">
+                    {{end}}
+                    <span class="tz-game-emoji">{{if .GameIcon}}{{.GameIcon}}{{else}}🎮{{end}}</span>
+                  </div>
+                  <span class="tz-badge tz-badge-{{.State}}">{{if eq .State "PLAYING"}}<span class="tz-badge-dot" aria-hidden="true"></span>{{end}}{{.State}}</span>
                 </div>
                 <div class="tz-card-media-game">{{if .GameName}}{{.GameName}}{{else}}Desconectado{{end}}</div>
               </div>
@@ -255,6 +264,7 @@
     let filterQuery = '';
     let sortMode = 'state';
     let hasLoaded = false;
+    let lastRenderKey = '';
 
     function esc(s) {
       return String(s || '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
@@ -302,6 +312,20 @@
         arr.sort((a, b) => (order[a.state] ?? 9) - (order[b.state] ?? 9) || String(a.nickname || '').localeCompare(String(b.nickname || '')));
       }
 
+      const renderKey = JSON.stringify({
+        s: filterState,
+        q,
+        m: sortMode,
+        t: items.size,
+        a: arr.map(p => [
+          p.user_id, p.state, p.nickname, p.title_id, p.game_name,
+          p.game_icon, p.game_cover_url, p.game_icon_url,
+          p.room_id, p.room_info, p.friend_code
+        ])
+      });
+      if (renderKey === lastRenderKey) return;
+      lastRenderKey = renderKey;
+
       if (resultCount) resultCount.textContent = String(arr.length);
 
       if (arr.length === 0) {
@@ -324,19 +348,30 @@
 
       grid.innerHTML = arr.map(p => {
         const state = esc(p.state || 'OFFLINE');
+        const isPlaying = (p.state === 'PLAYING');
         const nick = esc(p.nickname || 'Jugador');
         const game = esc(p.game_name || 'Desconectado');
         const icon = esc(p.game_icon || '🎮');
         const fc = esc(p.friend_code || '');
+        const coverUrl = isPlaying && p.game_cover_url ? esc(p.game_cover_url) : '';
+        const iconUrl = isPlaying && p.game_icon_url ? esc(p.game_icon_url) : '';
+        const coverMarkup = coverUrl
+          ? `<img class="tz-card-cover-img" src="${coverUrl}" alt="Carátula de ${game}" loading="lazy" decoding="async" onerror="this.parentElement.classList.remove('has-cover');this.remove();"><div class="tz-card-cover-scrim" aria-hidden="true"></div>`
+          : '';
+        const iconMarkup = iconUrl
+          ? `<img class="tz-game-icon-img" src="${iconUrl}" alt="" loading="lazy" decoding="async" onerror="this.parentElement.classList.remove('has-icon');this.remove();">`
+          : '';
+        const badgeDot = isPlaying ? '<span class="tz-badge-dot" aria-hidden="true"></span>' : '';
         const room = p.room_id
           ? `<div class="tz-room-pill"><svg class="tz-icon" viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg><span>Sala NEX #${esc(p.room_id)} ${esc(p.room_info || '')}</span></div>`
           : '';
         return `
           <article class="tz-player-card" data-uid="${esc(p.user_id)}" data-state="${state}">
-            <div class="tz-card-media tz-media-${state}">
+            <div class="tz-card-media tz-media-${state}${coverUrl ? ' has-cover' : ''}">
+              ${coverMarkup}
               <div class="tz-card-media-top">
-                <div class="tz-game-emblem" aria-hidden="true">${icon}</div>
-                <span class="tz-badge tz-badge-${state}">${state}</span>
+                <div class="tz-game-emblem${iconUrl ? ' has-icon' : ''}" aria-hidden="true">${iconMarkup}<span class="tz-game-emoji">${icon}</span></div>
+                <span class="tz-badge tz-badge-${state}">${badgeDot}${state}</span>
               </div>
               <div class="tz-card-media-game">${game}</div>
             </div>

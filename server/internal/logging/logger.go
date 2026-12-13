@@ -210,10 +210,14 @@ func (l *Logger) HTTPMiddleware(module string, verbose bool, next http.Handler) 
 					authHdr = a
 				}
 			}
+			respPreview := sanitizePreview(rec.body.Bytes(), 3400)
+			if ct := rec.Header().Get("Content-Type"); strings.HasPrefix(strings.ToLower(ct), "image/") {
+				respPreview = "<" + ct + ">"
+			}
 			l.Info(module, "%s %s%s -> %d (%s) | sni=%s mTLS=%v remote=%s ua=%q auth=%q req=%q resp=%q",
 				r.Method, r.Host, r.URL.RequestURI(), rec.status, dur,
 				sni, hasClientCert, r.RemoteAddr, r.UserAgent(), authHdr,
-				reqBodyPreview, sanitizePreview(rec.body.Bytes(), 3400))
+				reqBodyPreview, respPreview)
 		} else {
 			l.Info(module, "%s %s%s -> %d (%s) sni=%s remote=%s",
 				r.Method, r.Host, r.URL.RequestURI(), rec.status, dur, sni, r.RemoteAddr)

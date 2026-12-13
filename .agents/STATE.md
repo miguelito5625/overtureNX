@@ -1,6 +1,6 @@
 # Estado del Proyecto — OvertureNX
 
-> Última actualización: 2026-12-12 (Añadida regla obligatoria en `.agents/` y `AGENTS.md` + actualizado `scripts/build-server.ps1` para compilar siempre **Windows** `dist/server/overture-server.exe` y **Linux amd64** `dist/server-linux/overture-server` listo para ejecutar en Linux en cada cambio al servidor Go; tests PASS y ambos binarios compilados. Por petición del usuario, **no agregar más entradas de historial de pruebas a este archivo de momento** para evitar que crezca.)
+> Última actualización: 2026-12-12 (Portal `/friends`: las tarjetas en estado `PLAYING` ahora muestran automáticamente la carátula 16:9 e icono oficial del juego vía `/api/covers/{title_id}` con caché local en `data/covers/` y estética Themezer; tests PASS y compilados ambos binarios **Windows** `dist/server/overture-server.exe` y **Linux amd64** `dist/server-linux/overture-server`. Historial de pruebas congelado por petición del usuario.)
 
 ## Resumen de Fases (`plan.md`)
 

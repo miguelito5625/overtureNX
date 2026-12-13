@@ -56,6 +56,8 @@ type TitleInfo struct {
 	GameServerID string `json:"game_server_id,omitempty"`
 	AccessKey    string `json:"access_key,omitempty"`
 	Icon         string `json:"icon,omitempty"`
+	CoverURL     string `json:"cover_url,omitempty"`
+	IconURL      string `json:"icon_url,omitempty"`
 }
 
 func Default() *Config {
