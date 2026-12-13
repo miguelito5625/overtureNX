@@ -130,4 +130,16 @@ func TestPortalScreensAndAssets(t *testing.T) {
 			t.Fatalf("authenticated /friends missing %q", want)
 		}
 	}
+
+	// 4. Verify OFFLINE user never shows stale game name in /api/presence
+	_, _ = store.UpsertPresence(u2.ID, "OFFLINE", "0100152000022000", "", "", 77, "Copa Estrella")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/presence", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/presence = %d", rec.Code)
+	}
+	apiBody := rec.Body.String()
+	if strings.Contains(apiBody, "Mario Kart 8 Deluxe") || !strings.Contains(apiBody, `"Desconectado"`) {
+		t.Fatalf("expected OFFLINE user to show Desconectado without stale game, got %s", apiBody)
+	}
 }

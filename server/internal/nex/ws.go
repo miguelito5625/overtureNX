@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"time"
 )
 
 const wsGUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
@@ -90,6 +91,10 @@ func UpgradeSwitchWS(w http.ResponseWriter, r *http.Request) (*WSConn, error) {
 
 func (w *WSConn) Close() error {
 	return w.conn.Close()
+}
+
+func (w *WSConn) SetReadDeadline(t time.Time) error {
+	return w.conn.SetReadDeadline(t)
 }
 
 func (w *WSConn) RemoteAddr() string {

@@ -355,9 +355,6 @@ func (h *Handler) handleLoginOrFederation(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	// Mark user ONLINE in presence table on Switch login
-	_, _ = h.store.UpsertPresence(user.ID, "ONLINE", "", "", "{}", 0, "")
-
 	da := &db.DeviceAccount{
 		DeviceID:   devID,
 		BAASUserID: user.BAASUserID,
@@ -452,7 +449,18 @@ func (h *Handler) respondDeviceLogin(w http.ResponseWriter, r *http.Request, da 
 		if u != nil {
 			if ai, _ := appInfo["ai"].(string); ai != "" && !strings.HasPrefix(strings.ToLower(ai), "010000000000") {
 				_, _ = h.store.UpsertPresence(u.ID, "PLAYING", strings.ToLower(ai), strings.ToLower(ai), "{}", 0, "")
+			} else if h.store.HasActiveGameSession(u.ID) {
+				h.store.TouchPresence(u.ID)
+			} else {
+				_, _ = h.store.UpsertPresence(u.ID, "ONLINE", "", "", "{}", 0, "")
 			}
+		}
+	} else if u != nil {
+		// System/account login without a game appToken: avoid downgrading an active NEX PLAYING session
+		if h.store.HasActiveGameSession(u.ID) {
+			h.store.TouchPresence(u.ID)
+		} else {
+			_, _ = h.store.UpsertPresence(u.ID, "ONLINE", "", "", "{}", 0, "")
 		}
 	}
 
@@ -596,6 +604,19 @@ func (h *Handler) routeV1User(w http.ResponseWriter, r *http.Request) {
 			h.handlePatchPresence(w, r, user, baasID)
 			return
 		}
+	case "presence":
+		if r.Method == http.MethodDelete {
+			if user != nil {
+				_, _ = h.store.UpsertPresence(user.ID, "OFFLINE", "", "", "{}", 0, "")
+				h.log.Info("BAAS", "Presencia marcada OFFLINE por DELETE user=%s", user.Username)
+			}
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if r.Method == http.MethodPatch || r.Method == http.MethodPut {
+			h.handlePatchPresence(w, r, user, baasID)
+			return
+		}
 	case "link":
 		h.handleLinkAccount(w, r, baasID)
 		return
@@ -688,6 +709,7 @@ func (h *Handler) handlePatchUser(w http.ResponseWriter, r *http.Request, user *
 		_ = h.store.UpdateUserNXAccount(user.ID, nxAcc)
 	}
 	user, _ = h.store.GetUserByID(user.ID)
+	h.store.TouchPresence(user.ID)
 	pr, _ := h.store.GetPresence(user.ID)
 	writeJSON(w, http.StatusOK, buildUserJSON(user, pr, user.BAASDeviceID))
 }
@@ -769,17 +791,30 @@ func (h *Handler) handlePatchPresence(w http.ResponseWriter, r *http.Request, us
 	appField := "{}"
 	for _, op := range ops {
 		s, _ := op.Value.(string)
+		isRemove := strings.EqualFold(op.Op, "remove")
 		switch op.Path {
 		case "/presence/state":
-			if s != "" {
-				state = s
+			if isRemove {
+				state = "OFFLINE"
+			} else if s != "" {
+				state = strings.ToUpper(strings.TrimSpace(s))
 			}
 		case "/presence/extras/friends/appInfo:appId":
-			titleID = strings.ToLower(s)
+			if isRemove {
+				titleID = ""
+			} else {
+				titleID = strings.ToLower(strings.TrimSpace(s))
+			}
 		case "/presence/extras/friends/appInfo:presenceGroupId":
-			groupID = strings.ToLower(s)
+			if isRemove {
+				groupID = ""
+			} else {
+				groupID = strings.ToLower(strings.TrimSpace(s))
+			}
 		case "/presence/extras/friends/appField":
-			if s != "" {
+			if isRemove {
+				appField = "{}"
+			} else if s != "" {
 				appField = s
 			}
 		}
@@ -789,7 +824,14 @@ func (h *Handler) handlePatchPresence(w http.ResponseWriter, r *http.Request, us
 		user, _ = h.currentUserFromAuth(r)
 	}
 	if user != nil {
-		if titleID != "" && titleID != "0000000000000000" && state == "ONLINE" {
+		if titleID == "0000000000000000" {
+			titleID = ""
+		}
+		if state == "OFFLINE" {
+			titleID = ""
+			groupID = ""
+			appField = "{}"
+		} else if titleID != "" && state == "ONLINE" {
 			state = "PLAYING"
 		}
 		pr, _ := h.store.UpsertPresence(user.ID, state, titleID, groupID, appField, 0, "")
@@ -876,6 +918,7 @@ func (h *Handler) routeV2User(w http.ResponseWriter, r *http.Request) {
 	switch parts[1] {
 	case "friends":
 		if r.Method == http.MethodGet {
+			h.store.TouchPresence(user.ID)
 			friends, _ := h.store.ListFriends(user.ID)
 			items := make([]map[string]any, 0, len(friends))
 			for _, f := range friends {

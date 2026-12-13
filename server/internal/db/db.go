@@ -87,11 +87,17 @@ type FriendRequest struct {
 	ToUser     *User  `json:"to_user,omitempty"`
 }
 
+const DefaultPresenceTTL = 2 * time.Minute
+
 type Store struct {
 	sqlDB *sql.DB
 
-	mu       sync.Mutex
-	presence map[chan Presence]struct{}
+	mu             sync.Mutex
+	presence       map[chan Presence]struct{}
+	activeSessions map[int64]int // userID -> active NEX Secure WS sessions
+	presenceTTL    time.Duration
+	reaperStop     chan struct{}
+	reaperOnce     sync.Once
 }
 
 func Open(dbPath string) (*Store, error) {
@@ -105,8 +111,11 @@ func Open(dbPath string) (*Store, error) {
 	}
 	db.SetMaxOpenConns(1)
 	s := &Store{
-		sqlDB:    db,
-		presence: make(map[chan Presence]struct{}),
+		sqlDB:          db,
+		presence:       make(map[chan Presence]struct{}),
+		activeSessions: make(map[int64]int),
+		presenceTTL:    DefaultPresenceTTL,
+		reaperStop:     make(chan struct{}),
 	}
 	if err := s.migrate(); err != nil {
 		_ = db.Close()
@@ -116,6 +125,9 @@ func Open(dbPath string) (*Store, error) {
 }
 
 func (s *Store) Close() error {
+	s.reaperOnce.Do(func() {
+		close(s.reaperStop)
+	})
 	return s.sqlDB.Close()
 }
 
@@ -643,12 +655,114 @@ func (s *Store) listFriendRequests(q string, uid int64) ([]*FriendRequest, error
 
 // Presence & Live Pub/Sub
 
+func (s *Store) SetPresenceTTL(d time.Duration) {
+	s.mu.Lock()
+	s.presenceTTL = d
+	s.mu.Unlock()
+}
+
+func (s *Store) PresenceTTL() time.Duration {
+	s.mu.Lock()
+	d := s.presenceTTL
+	s.mu.Unlock()
+	return d
+}
+
+// StartPresenceReaper periodically marks inactive users (without an active NEX session)
+// as OFFLINE and broadcasts live SSE updates to connected portal clients.
+func (s *Store) StartPresenceReaper(interval time.Duration) {
+	if interval <= 0 {
+		interval = 15 * time.Second
+	}
+	go func() {
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-s.reaperStop:
+				return
+			case <-ticker.C:
+				_, _ = s.ExpireStalePresence()
+			}
+		}
+	}()
+}
+
+// ResetAllPresenceOffline clears any persisted ONLINE/PLAYING states on server startup
+// so users from previous runs do not appear online while their Switch is disconnected.
+func (s *Store) ResetAllPresenceOffline() error {
+	_, err := s.sqlDB.Exec(`
+		UPDATE presence
+		SET state='OFFLINE', title_id='', presence_group_id='', app_field='{}', room_id=0, room_info=''
+		WHERE state != 'OFFLINE' OR title_id != '' OR room_id != 0`)
+	return err
+}
+
+func (s *Store) BeginGameSession(userID int64) {
+	if userID == 0 {
+		return
+	}
+	s.mu.Lock()
+	s.activeSessions[userID]++
+	s.mu.Unlock()
+}
+
+func (s *Store) EndGameSession(userID int64) int {
+	if userID == 0 {
+		return 0
+	}
+	s.mu.Lock()
+	n := s.activeSessions[userID] - 1
+	if n <= 0 {
+		delete(s.activeSessions, userID)
+		n = 0
+	} else {
+		s.activeSessions[userID] = n
+	}
+	s.mu.Unlock()
+	return n
+}
+
+func (s *Store) HasActiveGameSession(userID int64) bool {
+	if userID == 0 {
+		return false
+	}
+	s.mu.Lock()
+	ok := s.activeSessions[userID] > 0
+	s.mu.Unlock()
+	return ok
+}
+
+// TouchPresence refreshes last_seen for an already-online/playing user without firing SSE spam.
+func (s *Store) TouchPresence(userID int64) {
+	if userID == 0 {
+		return
+	}
+	_, _ = s.sqlDB.Exec(`UPDATE presence SET last_seen=? WHERE user_id=? AND state != 'OFFLINE'`, time.Now().Unix(), userID)
+}
+
 func (s *Store) UpsertPresence(userID int64, state, titleID, groupID, appField string, roomID uint32, roomInfo string) (*Presence, error) {
+	state = strings.ToUpper(strings.TrimSpace(state))
 	if state == "" {
 		state = "ONLINE"
 	}
+	titleID = strings.ToLower(strings.TrimSpace(titleID))
+	if titleID == "0000000000000000" {
+		titleID = ""
+	}
+	groupID = strings.ToLower(strings.TrimSpace(groupID))
+	if groupID == "0000000000000000" {
+		groupID = ""
+	}
 	if appField == "" {
 		appField = "{}"
+	}
+	if state == "OFFLINE" {
+		titleID = ""
+		groupID = ""
+		appField = "{}"
+		roomID = 0
+		roomInfo = ""
 	}
 	now := time.Now().Unix()
 	_, err := s.sqlDB.Exec(`
@@ -656,21 +770,73 @@ func (s *Store) UpsertPresence(userID int64, state, titleID, groupID, appField s
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(user_id) DO UPDATE SET
 			state=excluded.state,
-			title_id=CASE WHEN excluded.title_id != '' THEN excluded.title_id ELSE presence.title_id END,
-			presence_group_id=CASE WHEN excluded.presence_group_id != '' THEN excluded.presence_group_id ELSE presence.presence_group_id END,
-			app_field=CASE WHEN excluded.app_field != '' THEN excluded.app_field ELSE presence.app_field END,
-			room_id=excluded.room_id,
-			room_info=excluded.room_info,
+			title_id=CASE
+				WHEN excluded.state = 'PLAYING' AND excluded.title_id = '' THEN presence.title_id
+				ELSE excluded.title_id
+			END,
+			presence_group_id=CASE
+				WHEN excluded.state = 'PLAYING' AND excluded.presence_group_id = '' THEN presence.presence_group_id
+				ELSE excluded.presence_group_id
+			END,
+			app_field=CASE
+				WHEN excluded.state = 'PLAYING' AND excluded.app_field = '{}' AND presence.app_field != '' THEN presence.app_field
+				ELSE excluded.app_field
+			END,
+			room_id=CASE WHEN excluded.state = 'PLAYING' THEN excluded.room_id ELSE 0 END,
+			room_info=CASE WHEN excluded.state = 'PLAYING' THEN excluded.room_info ELSE '' END,
 			last_seen=excluded.last_seen`,
 		userID, state, titleID, groupID, appField, int64(roomID), roomInfo, now)
 	if err != nil {
 		return nil, err
 	}
-	p, err := s.GetPresence(userID)
+	p, err := s.getPresenceRaw(userID)
 	if err == nil && p != nil {
 		s.broadcastPresence(*p)
 	}
 	return p, err
+}
+
+func (s *Store) ExpireStalePresence() ([]Presence, error) {
+	ttl := s.PresenceTTL()
+	if ttl <= 0 {
+		return nil, nil
+	}
+	cutoff := time.Now().Add(-ttl).Unix()
+	rows, err := s.sqlDB.Query(`SELECT user_id FROM presence WHERE state != 'OFFLINE' AND last_seen < ?`, cutoff)
+	if err != nil {
+		return nil, err
+	}
+	var staleIDs []int64
+	for rows.Next() {
+		var uid int64
+		if err := rows.Scan(&uid); err == nil {
+			if !s.HasActiveGameSession(uid) {
+				staleIDs = append(staleIDs, uid)
+			}
+		}
+	}
+	_ = rows.Close()
+
+	if len(staleIDs) == 0 {
+		return nil, nil
+	}
+	var expired []Presence
+	for _, uid := range staleIDs {
+		res, err := s.sqlDB.Exec(`
+			UPDATE presence
+			SET state='OFFLINE', title_id='', presence_group_id='', app_field='{}', room_id=0, room_info=''
+			WHERE user_id=? AND state != 'OFFLINE' AND last_seen < ?`, uid, cutoff)
+		if err != nil {
+			continue
+		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			if p, err := s.getPresenceRaw(uid); err == nil && p != nil {
+				expired = append(expired, *p)
+				s.broadcastPresence(*p)
+			}
+		}
+	}
+	return expired, nil
 }
 
 func (s *Store) SetUserRoom(userID int64, roomID uint32, roomInfo string) {
@@ -680,12 +846,12 @@ func (s *Store) SetUserRoom(userID int64, roomID uint32, roomInfo string) {
 		VALUES (?, 'PLAYING', ?, ?, ?)
 		ON CONFLICT(user_id) DO UPDATE SET room_id=excluded.room_id, room_info=excluded.room_info, last_seen=excluded.last_seen`,
 		userID, int64(roomID), roomInfo, now)
-	if p, err := s.GetPresence(userID); err == nil && p != nil {
+	if p, err := s.getPresenceRaw(userID); err == nil && p != nil {
 		s.broadcastPresence(*p)
 	}
 }
 
-func (s *Store) GetPresence(userID int64) (*Presence, error) {
+func (s *Store) getPresenceRaw(userID int64) (*Presence, error) {
 	var p Presence
 	var rid int64
 	err := s.sqlDB.QueryRow(`
@@ -704,7 +870,13 @@ func (s *Store) GetPresence(userID int64) (*Presence, error) {
 	return &p, nil
 }
 
+func (s *Store) GetPresence(userID int64) (*Presence, error) {
+	_, _ = s.ExpireStalePresence()
+	return s.getPresenceRaw(userID)
+}
+
 func (s *Store) ListAllPresence() ([]Presence, error) {
+	_, _ = s.ExpireStalePresence()
 	rows, err := s.sqlDB.Query(`
 		SELECT u.id, u.username, u.nickname, u.friend_code, u.baas_user_id,
 		       COALESCE(pr.state, 'OFFLINE'), COALESCE(pr.title_id, ''), COALESCE(pr.presence_group_id, ''),

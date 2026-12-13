@@ -1,6 +1,6 @@
 # Estado del Proyecto — OvertureNX
 
-> Última actualización: 2026-12-12 (Interfaz gráfica SDL2 del cliente homebrew `overture-nx.nro` rediseñada con pantalla principal limpia de interruptor líquido animado `Nintendo ↔ OvertureNX`, modal breve de confirmación y vista de Ajustes a pantalla completa con las 3 herramientas, manteniendo intacta toda la lógica de sistema/red/parches; compilado limpio sin warnings en `dist/switch/overture-nx/overture-nx.nro`. Por petición del usuario, **no agregar más entradas de historial de pruebas a este archivo de momento** para evitar que crezca.)
+> Última actualización: 2026-12-12 (Corregida la presencia en vivo de `/friends`: reinicio a `OFFLINE` al arrancar el servidor, expiración automática por inactividad de 2 min con notificación SSE, limpieza de `title_id`/sala al salir de `PLAYING`, seguimiento de sesiones NEX activas con heartbeat y timeout de socket de 90s; tests PASS y `dist/server/overture-server.exe` recompilado. Por petición del usuario, **no agregar más entradas de historial de pruebas a este archivo de momento** para evitar que crezca.)
 
 ## Resumen de Fases (`plan.md`)
 

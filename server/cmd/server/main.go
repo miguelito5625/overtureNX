@@ -55,7 +55,11 @@ func main() {
 		os.Exit(1)
 	}
 	defer store.Close()
-	log.Info("DB", "Base de datos SQLite lista en %s", cfg.Database.Path)
+	if err := store.ResetAllPresenceOffline(); err != nil {
+		log.Warn("DB", "No se pudo reiniciar presencia anterior a OFFLINE: %v", err)
+	}
+	store.StartPresenceReaper(15 * time.Second)
+	log.Info("DB", "Base de datos SQLite lista en %s (presencia TTL=%s)", cfg.Database.Path, store.PresenceTTL())
 
 	cm, err := certs.LoadOrCreate(cfg.Certs.Dir, cfg.Server.PublicHost, cfg.Server.PortalDomain, cfg.Certs.ExtraSANs)
 	if err != nil {

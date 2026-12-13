@@ -292,6 +292,18 @@ type enrichedPresence struct {
 }
 
 func (h *Handler) enrichPresence(p db.Presence) enrichedPresence {
+	if p.State == "" || p.State == "OFFLINE" {
+		p.State = "OFFLINE"
+		p.TitleID = ""
+		p.PresenceGroupID = ""
+		p.RoomID = 0
+		p.RoomInfo = ""
+		return enrichedPresence{
+			Presence: p,
+			GameName: "Desconectado",
+			GameIcon: "⚫",
+		}
+	}
 	info := h.cfg.LookupTitle(p.TitleID)
 	if p.TitleID == "" {
 		switch p.State {

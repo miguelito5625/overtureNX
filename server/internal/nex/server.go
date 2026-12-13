@@ -4,6 +4,7 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -57,9 +58,12 @@ type ClientSession struct {
 	ConnectionID uint32
 	StationURLs  []string
 
-	outSeq     atomic.Uint32
-	outCallID  atomic.Uint32
-	fragBuffer []byte
+	outSeq            atomic.Uint32
+	outCallID         atomic.Uint32
+	fragBuffer        []byte
+	lastTouch         time.Time
+	cleanDisconnect   bool
+	sessionRegistered bool
 }
 
 func NewGameServer(gameName, serverID, accessKey, titleID string, cfg *config.Config, store *db.Store, log *logging.Logger) *GameServer {
@@ -127,6 +131,7 @@ func (gs *GameServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	// Per-WebSocket multiplexed virtual port sessions (1=Auth, 2=Secure)
 	sessions := make(map[uint8]*ClientSession)
+	readTimedOut := false
 	defer func() {
 		for _, s := range sessions {
 			if s.VirtualPort == 2 && s.PID != 0 {
@@ -137,18 +142,33 @@ func (gs *GameServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				}
 				gs.mu.Unlock()
 				if s.UserID != 0 {
-					gs.Store.SetUserRoom(s.UserID, 0, "")
-					_, _ = gs.Store.UpsertPresence(s.UserID, "ONLINE", "", "", "{}", 0, "")
+					remaining := 0
+					if s.sessionRegistered {
+						remaining = gs.Store.EndGameSession(s.UserID)
+					}
+					if remaining == 0 {
+						if readTimedOut && !s.cleanDisconnect {
+							_, _ = gs.Store.UpsertPresence(s.UserID, "OFFLINE", "", "", "{}", 0, "")
+						} else {
+							_, _ = gs.Store.UpsertPresence(s.UserID, "ONLINE", "", "", "{}", 0, "")
+						}
+					}
 				}
-				gs.Log.Info("NEX", "[%s] Sesion Secure cerrada PID=%d (%s)", gs.GameName, s.PID, s.Username)
+				gs.Log.Info("NEX", "[%s] Sesion Secure cerrada PID=%d (%s) timeout=%v clean=%v",
+					gs.GameName, s.PID, s.Username, readTimedOut, s.cleanDisconnect)
 			}
 		}
 	}()
 
 	var recvBuf []byte
 	for {
+		_ = ws.SetReadDeadline(time.Now().Add(90 * time.Second))
 		msg, err := ws.ReadBinary()
 		if err != nil {
+			var netErr net.Error
+			if errors.As(err, &netErr) && netErr.Timeout() {
+				readTimedOut = true
+			}
 			if gs.Verbose {
 				gs.Log.Debug("NEX", "[%s] WS cerrado %s: %v", gs.GameName, r.RemoteAddr, err)
 			}
@@ -337,6 +357,11 @@ func (gs *GameServer) handlePacket(c *ClientSession, pkt *PRUDPLitePacket) {
 				if u, err := gs.Store.GetUserByNEXPID(c.PID); err == nil {
 					c.UserID = u.ID
 					c.Username = u.Username
+					if !c.sessionRegistered {
+						c.sessionRegistered = true
+						gs.Store.BeginGameSession(u.ID)
+					}
+					c.lastTouch = time.Now()
 					if gs.TitleID != "" && gs.TitleID != "0000000000000000" {
 						_, _ = gs.Store.UpsertPresence(u.ID, "PLAYING", gs.TitleID, gs.TitleID, "{}", 0, "")
 					}
@@ -368,6 +393,10 @@ func (gs *GameServer) handlePacket(c *ClientSession, pkt *PRUDPLitePacket) {
 		})
 
 	case PktTypePING:
+		if c.UserID != 0 && time.Since(c.lastTouch) >= 10*time.Second {
+			c.lastTouch = time.Now()
+			gs.Store.TouchPresence(c.UserID)
+		}
 		_ = c.SendPacket(&PRUDPLitePacket{
 			SrcStreamType: pkt.DstStreamType,
 			DstStreamType: pkt.SrcStreamType,
@@ -379,6 +408,7 @@ func (gs *GameServer) handlePacket(c *ClientSession, pkt *PRUDPLitePacket) {
 		})
 
 	case PktTypeDISCONNECT:
+		c.cleanDisconnect = true
 		_ = c.SendPacket(&PRUDPLitePacket{
 			SrcStreamType: pkt.DstStreamType,
 			DstStreamType: pkt.SrcStreamType,
@@ -390,6 +420,10 @@ func (gs *GameServer) handlePacket(c *ClientSession, pkt *PRUDPLitePacket) {
 		})
 
 	case PktTypeDATA:
+		if c.UserID != 0 && time.Since(c.lastTouch) >= 10*time.Second {
+			c.lastTouch = time.Now()
+			gs.Store.TouchPresence(c.UserID)
+		}
 		// Acknowledge DATA immediately if needed
 		if (pkt.Flags & FlagNeedAck) != 0 {
 			_ = c.SendPacket(&PRUDPLitePacket{
@@ -417,6 +451,10 @@ func (gs *GameServer) handlePacket(c *ClientSession, pkt *PRUDPLitePacket) {
 
 	default:
 		// ACK custom/keepalive packet types (e.g. Pia type-8 keepalive on SSBU)
+		if c.UserID != 0 && time.Since(c.lastTouch) >= 10*time.Second {
+			c.lastTouch = time.Now()
+			gs.Store.TouchPresence(c.UserID)
+		}
 		if (pkt.Flags & FlagNeedAck) != 0 {
 			_ = c.SendPacket(&PRUDPLitePacket{
 				SrcStreamType: pkt.DstStreamType,
