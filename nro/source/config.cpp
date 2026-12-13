@@ -1,6 +1,7 @@
 #include "overture.hpp"
 #include "nlohmann/json.hpp"
 
+#include <algorithm>
 #include <arpa/inet.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -34,6 +35,14 @@ void populate_default_domains(Config& cfg) {
             "dragonst.hac.lp1.dragons.nintendo.net",
             "tigers.hac.lp1.dragons.nintendo.net",
             "pubkey.lp1.dragons.nintendo.net",
+            "gw.hac.lp1.vermillion.srv.nintendo.net",
+            "ecs-lp1.hac.shop.nintendo.net",
+            "ias-lp1.hac.shop.nintendo.net",
+            "hac.lp1.savanna.srv.nintendo.net",
+            "api.ec.nintendo.com",
+            "storage.lp1.scsi.srv.nintendo.net",
+            "migration.lp1.scsi.srv.nintendo.net",
+            "scsi-policy-lp1.cdn.nintendo.net",
             "ctest.cdn.nintendo.net",
             "ctest-dl-lp1.cdn.nintendo.net",
             "ctest-ul-lp1.cdn.nintendo.net",
@@ -72,6 +81,23 @@ void populate_default_domains(Config& cfg) {
             "*nintendowifi.net",
             "*nintendo-europe.com"
         };
+    }
+
+    // Ensure FW 20-23 account/delete-user domains are present even in pre-existing config.json files
+    static const char* kRequiredRedirectDomains[] = {
+        "gw.hac.lp1.vermillion.srv.nintendo.net",
+        "ecs-lp1.hac.shop.nintendo.net",
+        "ias-lp1.hac.shop.nintendo.net",
+        "hac.lp1.savanna.srv.nintendo.net",
+        "api.ec.nintendo.com",
+        "storage.lp1.scsi.srv.nintendo.net",
+        "migration.lp1.scsi.srv.nintendo.net",
+        "scsi-policy-lp1.cdn.nintendo.net"
+    };
+    for (const char* dom : kRequiredRedirectDomains) {
+        if (std::find(cfg.redirect_domains.begin(), cfg.redirect_domains.end(), dom) == cfg.redirect_domains.end()) {
+            cfg.redirect_domains.emplace_back(dom);
+        }
     }
 }
 

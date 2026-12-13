@@ -1222,18 +1222,35 @@ func (h *AccountsHandler) handleAuthorizePost(w http.ResponseWriter, r *http.Req
 	if state != "" {
 		params.Set("state", state)
 	}
-	if strings.Contains(respType, "session_token_code") {
+	hasCode, hasIDToken, hasToken, hasSessCode := false, false, false, false
+	for _, rt := range strings.Fields(respType) {
+		switch rt {
+		case "code":
+			hasCode = true
+		case "id_token":
+			hasIDToken = true
+		case "token":
+			hasToken = true
+		case "session_token_code":
+			hasSessCode = true
+		}
+	}
+	if hasSessCode {
 		params.Set("session_token_code", code)
 		target := redirectURI + "#" + params.Encode()
 		http.Redirect(w, r, target, http.StatusFound)
 		return
 	}
-	if strings.Contains(respType, "id_token") || strings.Contains(respType, "token") {
-		params.Set("id_token", idTok)
-		params.Set("access_token", accessTok)
-		params.Set("token_type", "Bearer")
-		params.Set("expires_in", "3600")
-		if strings.Contains(respType, "code") {
+	if hasIDToken || hasToken {
+		if hasIDToken {
+			params.Set("id_token", idTok)
+		}
+		if hasToken {
+			params.Set("access_token", accessTok)
+			params.Set("token_type", "Bearer")
+			params.Set("expires_in", "3600")
+		}
+		if hasCode {
 			params.Set("code", code)
 		}
 		target := redirectURI + "#" + params.Encode()

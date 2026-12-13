@@ -557,8 +557,30 @@ func (s *Store) LinkDeviceToUser(deviceID string, userID int64, baasUserID strin
 	return nil
 }
 
+func (s *Store) ListDeviceAccountsByUserID(userID int64) ([]*DeviceAccount, error) {
+	rows, err := s.sqlDB.Query(`SELECT device_id, baas_user_id, password, linked_user_id, created_at FROM device_accounts WHERE linked_user_id=? ORDER BY created_at DESC`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*DeviceAccount
+	for rows.Next() {
+		var da DeviceAccount
+		if err := rows.Scan(&da.DeviceID, &da.BAASUserID, &da.Password, &da.LinkedUserID, &da.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, &da)
+	}
+	return out, nil
+}
+
 func (s *Store) DeleteDeviceAccount(deviceID string) error {
 	_, err := s.sqlDB.Exec(`DELETE FROM device_accounts WHERE lower(device_id)=lower(?)`, strings.TrimSpace(deviceID))
+	return err
+}
+
+func (s *Store) UnlinkDeviceAccount(deviceID string) error {
+	_, err := s.sqlDB.Exec(`UPDATE device_accounts SET linked_user_id=NULL WHERE lower(device_id)=lower(?)`, strings.TrimSpace(deviceID))
 	return err
 }
 

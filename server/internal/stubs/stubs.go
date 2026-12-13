@@ -184,9 +184,126 @@ func (h *Handler) ServeMiscStub(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"count": 0, "invitations": []any{}})
 	case strings.Contains(host, "frs"):
 		writeJSON(w, http.StatusOK, map[string]any{"friends": []any{}})
+	case strings.Contains(host, "vermillion"):
+		// Virtual Game Cards (FW 20.0.0 - 23.0.1+): report no registered devices / no loaded
+		// virtual game cards so Horizon OS permits user unlinking & deletion cleanly.
+		h.serveVermillion(w, r)
+	case strings.Contains(host, ".shop.nintendo.net") ||
+		strings.Contains(host, ".eshop.nintendo.net") ||
+		strings.Contains(host, "savanna.srv.nintendo.net") ||
+		strings.Contains(host, "ec.nintendo.com"):
+		// eShop / ECS / Pass-enabled Console checks during Delete User
+		h.serveEShop(w, r)
+	case strings.Contains(host, ".scsi.srv.nintendo.net") ||
+		strings.Contains(host, "scsi-policy") ||
+		strings.Contains(host, ".sata.srv.nintendo.net"):
+		// Online Save Storage (OLSC) checks
+		h.serveOLSC(w, r)
+	case strings.Contains(host, "pctl.srv.nintendo.net"):
+		// Parental Controls stub
+		h.log.Info("PCTL", "%s %s%s -> 200 OK", r.Method, host, r.URL.RequestURI())
+		if r.Method == http.MethodDelete {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{})
 	default:
 		h.log.Warn("STUB", "[UNHANDLED] host=%s method=%s path=%s", host, r.Method, r.URL.RequestURI())
+		if r.Method == http.MethodDelete {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
 		writeJSON(w, http.StatusOK, map[string]any{"status": "ok"})
+	}
+}
+
+func (h *Handler) serveVermillion(w http.ResponseWriter, r *http.Request) {
+	path := r.URL.Path
+	h.log.Info("VERMIL", "%s %s", r.Method, r.URL.RequestURI())
+	if r.Method == http.MethodDelete {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	switch {
+	case strings.HasPrefix(path, "/v1/accounts/config"):
+		writeJSON(w, http.StatusOK, map[string]any{
+			"useOnlineLicense": false,
+		})
+	case strings.HasPrefix(path, "/v1/accounts/devices"), path == "/v1/devices":
+		writeJSON(w, http.StatusOK, map[string]any{
+			"devices": []any{},
+		})
+	case strings.HasPrefix(path, "/v1/accounts/vphyms"):
+		writeJSON(w, http.StatusOK, map[string]any{
+			"vphyms": []any{},
+		})
+	case strings.HasPrefix(path, "/v1/accounts/vphym-borrowers/candidates"):
+		writeJSON(w, http.StatusOK, map[string]any{
+			"candidates": []any{},
+		})
+	case strings.HasPrefix(path, "/v1/accounts/in-same-family"):
+		writeJSON(w, http.StatusOK, map[string]any{
+			"inSameFamily": false,
+		})
+	case strings.HasPrefix(path, "/v1/accounts/notify"):
+		w.WriteHeader(http.StatusNoContent)
+	case strings.HasPrefix(path, "/v1/nearness-checks"):
+		writeJSON(w, http.StatusOK, map[string]any{})
+	default:
+		h.log.Warn("VERMIL", "[UNHANDLED] %s %s", r.Method, r.URL.RequestURI())
+		writeJSON(w, http.StatusOK, map[string]any{})
+	}
+}
+
+func (h *Handler) serveEShop(w http.ResponseWriter, r *http.Request) {
+	host := strings.ToLower(stripPort(r.Host))
+	path := r.URL.Path
+	h.log.Info("ESHOP", "%s %s%s", r.Method, host, r.URL.RequestURI())
+	if r.Method == http.MethodDelete {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	switch {
+	case strings.Contains(path, "AccountGetDynamicETickets"):
+		writeJSON(w, http.StatusOK, map[string]any{
+			"etickets": []any{},
+		})
+	case strings.Contains(path, "pass_enabled") || strings.Contains(path, "primary"):
+		writeJSON(w, http.StatusOK, map[string]any{
+			"is_primary":   false,
+			"pass_enabled": false,
+			"active":       false,
+		})
+	default:
+		h.log.Warn("ESHOP", "[UNHANDLED] host=%s %s %s", host, r.Method, r.URL.RequestURI())
+		writeJSON(w, http.StatusOK, map[string]any{})
+	}
+}
+
+func (h *Handler) serveOLSC(w http.ResponseWriter, r *http.Request) {
+	host := strings.ToLower(stripPort(r.Host))
+	path := r.URL.Path
+	h.log.Info("OLSC", "%s %s%s", r.Method, host, r.URL.RequestURI())
+	if r.Method == http.MethodDelete {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	switch {
+	case strings.Contains(path, "/save_data_archives"):
+		writeJSON(w, http.StatusOK, map[string]any{
+			"save_data_archives": []any{},
+		})
+	case strings.Contains(path, "/notification_tokens"):
+		writeJSON(w, http.StatusOK, map[string]any{
+			"notification_token": "00112233445566778899aabbccddeeff0011",
+		})
+	case strings.Contains(path, "/application_policy/"):
+		writeJSON(w, http.StatusOK, map[string]any{
+			"policy_type": "ALL_NG",
+		})
+	default:
+		h.log.Warn("OLSC", "[UNHANDLED] host=%s %s %s", host, r.Method, r.URL.RequestURI())
+		writeJSON(w, http.StatusOK, map[string]any{})
 	}
 }
 

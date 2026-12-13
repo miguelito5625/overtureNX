@@ -136,6 +136,17 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.handleImageUpload(w, r)
 		return
 	case path == "/1.0.0/devices/me/delete":
+		u, sub := h.currentUserFromAuth(r)
+		did := h.deviceIDFromAuth(r)
+		if did != "" {
+			_ = h.store.DeleteDeviceAccount(did)
+		}
+		if u != nil {
+			_, _ = h.store.UpsertPresence(u.ID, "OFFLINE", "", "", "{}", 0, "")
+			h.log.Info("BAAS", "POST /1.0.0/devices/me/delete user=%s baas=%s dev=%s -> 204", u.Username, sub, did)
+		} else {
+			h.log.Info("BAAS", "POST /1.0.0/devices/me/delete baas=%s dev=%s -> 204", sub, did)
+		}
 		w.WriteHeader(http.StatusNoContent)
 		return
 	case path == "/1.0.0/devices/snapshot":
@@ -473,7 +484,7 @@ func (h *Handler) respondDeviceLogin(w http.ResponseWriter, r *http.Request, da 
 	var userObj map[string]any
 	if u != nil {
 		pr, _ := h.store.GetPresence(u.ID)
-		userObj = buildUserJSON(u, pr, da.DeviceID)
+		userObj = h.buildUserResponse(u, pr, da.DeviceID)
 		h.log.Info("BAAS", "Login OK user=%s (baas=%s dev=%s appToken=%v host=%s)", u.Username, u.BAASUserID, da.DeviceID, hasAppToken, r.Host)
 	} else {
 		userObj = buildUnlinkedUserJSON(da, false)
@@ -495,6 +506,31 @@ func (h *Handler) respondDeviceLogin(w http.ResponseWriter, r *http.Request, da 
 		}
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+func (h *Handler) deviceIDFromAuth(r *http.Request) string {
+	auth := strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer"))
+	if auth == "" {
+		return ""
+	}
+	claims, err := certs.ParseJWTClaims(auth)
+	if err != nil {
+		return ""
+	}
+	did, _ := claims["bs:did"].(string)
+	return strings.TrimSpace(did)
+}
+
+func (h *Handler) buildUserResponse(u *db.User, pr *db.Presence, activeDevID string) map[string]any {
+	extraDevs := make([]string, 0, 4)
+	if das, err := h.store.ListDeviceAccountsByUserID(u.ID); err == nil {
+		for _, da := range das {
+			if da.DeviceID != "" {
+				extraDevs = append(extraDevs, da.DeviceID)
+			}
+		}
+	}
+	return buildUserJSONWithDevices(u, pr, activeDevID, extraDevs)
 }
 
 func (h *Handler) currentUserFromAuth(r *http.Request) (*db.User, string) {
@@ -556,7 +592,7 @@ func (h *Handler) handleSearchUsers(w http.ResponseWriter, r *http.Request) {
 	list := make([]map[string]any, 0, len(found))
 	for _, u := range found {
 		pr, _ := h.store.GetPresence(u.ID)
-		list = append(list, buildUserJSON(u, pr, u.BAASDeviceID))
+		list = append(list, h.buildUserResponse(u, pr, u.BAASDeviceID))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"users": list})
 }
@@ -571,6 +607,7 @@ func (h *Handler) routeV1User(w http.ResponseWriter, r *http.Request) {
 	}
 	baasID := parts[0]
 	user := h.resolveUser(baasID, r)
+	authDevID := h.deviceIDFromAuth(r)
 
 	if len(parts) == 1 {
 		switch r.Method {
@@ -584,10 +621,26 @@ func (h *Handler) routeV1User(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			pr, _ := h.store.GetPresence(user.ID)
-			writeJSON(w, http.StatusOK, buildUserJSON(user, pr, user.BAASDeviceID))
+			devID := authDevID
+			if devID == "" {
+				devID = user.BAASDeviceID
+			}
+			writeJSON(w, http.StatusOK, h.buildUserResponse(user, pr, devID))
 			return
 		case http.MethodPatch:
 			h.handlePatchUser(w, r, user, baasID)
+			return
+		case http.MethodDelete:
+			if authDevID != "" {
+				_ = h.store.DeleteDeviceAccount(authDevID)
+			}
+			if user != nil {
+				_, _ = h.store.UpsertPresence(user.ID, "OFFLINE", "", "", "{}", 0, "")
+				h.log.Info("BAAS", "DELETE /1.0.0/users/%s user=%s dev=%s -> 204", baasID, user.Username, authDevID)
+			} else {
+				h.log.Info("BAAS", "DELETE /1.0.0/users/%s dev=%s -> 204", baasID, authDevID)
+			}
+			w.WriteHeader(http.StatusNoContent)
 			return
 		}
 	}
@@ -596,7 +649,14 @@ func (h *Handler) routeV1User(w http.ResponseWriter, r *http.Request) {
 	switch sub {
 	case "device_accounts":
 		if r.Method == http.MethodDelete && len(parts) >= 3 {
-			_ = h.store.DeleteDeviceAccount(parts[2])
+			delDevID := parts[2]
+			_ = h.store.DeleteDeviceAccount(delDevID)
+			if user != nil {
+				_, _ = h.store.UpsertPresence(user.ID, "OFFLINE", "", "", "{}", 0, "")
+				h.log.Info("BAAS", "DELETE /1.0.0/users/%s/device_accounts/%s user=%s -> 204", baasID, delDevID, user.Username)
+			} else {
+				h.log.Info("BAAS", "DELETE /1.0.0/users/%s/device_accounts/%s -> 204", baasID, delDevID)
+			}
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
@@ -621,11 +681,26 @@ func (h *Handler) routeV1User(w http.ResponseWriter, r *http.Request) {
 		h.handleLinkAccount(w, r, baasID)
 		return
 	case "unlink":
+		if authDevID != "" {
+			_ = h.store.UnlinkDeviceAccount(authDevID)
+		}
 		if user != nil {
+			_, _ = h.store.UpsertPresence(user.ID, "OFFLINE", "", "", "{}", 0, "")
 			pr, _ := h.store.GetPresence(user.ID)
-			writeJSON(w, http.StatusOK, buildUserJSON(user, pr, user.BAASDeviceID))
+			devID := authDevID
+			if devID == "" {
+				devID = user.BAASDeviceID
+			}
+			resp := h.buildUserResponse(user, pr, devID)
+			// Horizon OS verifies that links.nintendoAccount is cleared after /unlink.
+			if links, ok := resp["links"].(map[string]any); ok {
+				delete(links, "nintendoAccount")
+			}
+			h.log.Info("BAAS", "POST /1.0.0/users/%s/unlink user=%s dev=%s -> 200 (nintendoAccount desvinculado)", baasID, user.Username, devID)
+			writeJSON(w, http.StatusOK, resp)
 			return
 		}
+		h.log.Info("BAAS", "POST /1.0.0/users/%s/unlink (usuario no encontrado, dev=%s) -> 200", baasID, authDevID)
 		writeJSON(w, http.StatusOK, map[string]any{"status": "ok"})
 		return
 	case "generate_code":
@@ -633,7 +708,11 @@ func (h *Handler) routeV1User(w http.ResponseWriter, r *http.Request) {
 			_, _ = h.store.RegenerateFriendCode(user.ID)
 			user, _ = h.store.GetUserByID(user.ID)
 			pr, _ := h.store.GetPresence(user.ID)
-			writeJSON(w, http.StatusOK, buildUserJSON(user, pr, user.BAASDeviceID))
+			devID := authDevID
+			if devID == "" {
+				devID = user.BAASDeviceID
+			}
+			writeJSON(w, http.StatusOK, h.buildUserResponse(user, pr, devID))
 			return
 		}
 	case "blocks":
@@ -711,7 +790,11 @@ func (h *Handler) handlePatchUser(w http.ResponseWriter, r *http.Request, user *
 	user, _ = h.store.GetUserByID(user.ID)
 	h.store.TouchPresence(user.ID)
 	pr, _ := h.store.GetPresence(user.ID)
-	writeJSON(w, http.StatusOK, buildUserJSON(user, pr, user.BAASDeviceID))
+	devID := h.deviceIDFromAuth(r)
+	if devID == "" {
+		devID = user.BAASDeviceID
+	}
+	writeJSON(w, http.StatusOK, h.buildUserResponse(user, pr, devID))
 }
 
 func (h *Handler) handleLinkAccount(w http.ResponseWriter, r *http.Request, baasID string) {
@@ -763,7 +846,7 @@ func (h *Handler) handleLinkAccount(w http.ResponseWriter, r *http.Request, baas
 
 	h.log.Info("BAAS", "POST /1.0.0/users/%s/link idp=%q -> vinculado a %s (baas_id=%s dev=%s)", baasID, idp, user.Username, user.BAASUserID, devID)
 	pr, _ := h.store.GetPresence(user.ID)
-	resp := buildUserJSON(user, pr, devID)
+	resp := h.buildUserResponse(user, pr, devID)
 	// On first-time /link (before the Switch has uploaded its real profile/nxAccount),
 	// keep extras.self empty so Horizon OS proceeds to upload its real icon and PATCH /extras/self/nxAccount.
 	if user.NXAccount == "" {
@@ -837,7 +920,11 @@ func (h *Handler) handlePatchPresence(w http.ResponseWriter, r *http.Request, us
 		pr, _ := h.store.UpsertPresence(user.ID, state, titleID, groupID, appField, 0, "")
 		titleName := h.cfg.LookupTitle(titleID).Name
 		h.log.Info("BAAS", "Presencia actualizada user=%s state=%s title=%s (%s)", user.Username, state, titleID, titleName)
-		writeJSON(w, http.StatusOK, buildUserJSON(user, pr, user.BAASDeviceID))
+		devID := h.deviceIDFromAuth(r)
+		if devID == "" {
+			devID = user.BAASDeviceID
+		}
+		writeJSON(w, http.StatusOK, h.buildUserResponse(user, pr, devID))
 		return
 	}
 
@@ -1082,6 +1169,10 @@ func buildUnlinkedUserJSON(da *db.DeviceAccount, includePassword bool) map[strin
 }
 
 func buildUserJSON(u *db.User, pr *db.Presence, deviceID string) map[string]any {
+	return buildUserJSONWithDevices(u, pr, deviceID, nil)
+}
+
+func buildUserJSONWithDevices(u *db.User, pr *db.Presence, deviceID string, extraDevices []string) map[string]any {
 	now := time.Now().Unix()
 	if deviceID == "" {
 		deviceID = u.BAASDeviceID
@@ -1115,10 +1206,25 @@ func buildUserJSON(u *db.User, pr *db.Presence, deviceID string) map[string]any 
 	selfExtras := map[string]any{
 		"nxAccount": nxAcc,
 	}
-	devAccounts := []map[string]any{{"id": deviceID}}
-	if u.BAASDeviceID != "" && !strings.EqualFold(u.BAASDeviceID, deviceID) {
-		devAccounts = append(devAccounts, map[string]any{"id": u.BAASDeviceID})
+	seenDev := make(map[string]struct{}, 4)
+	devAccounts := make([]map[string]any, 0, 4)
+	addDev := func(id string) {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			return
+		}
+		key := strings.ToLower(id)
+		if _, exists := seenDev[key]; exists {
+			return
+		}
+		seenDev[key] = struct{}{}
+		devAccounts = append(devAccounts, map[string]any{"id": id})
 	}
+	addDev(deviceID)
+	for _, id := range extraDevices {
+		addDev(id)
+	}
+	addDev(u.BAASDeviceID)
 
 	out := map[string]any{
 		"id":                  u.BAASUserID,

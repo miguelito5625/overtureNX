@@ -1,6 +1,6 @@
 # Estado del Proyecto — OvertureNX
 
-> Última actualización: 2026-12-12 (`LoginApplet` QR Login implementado: eliminadas todas las opciones de registro en consola, añadido inicio de sesión por código QR SVG autocontenido en Switch + flujo web móvil `/qr/{id}` con detección de sesión activa/login y autorización segura en servidor + sesiones de portal persistidas en SQLite; tests PASS 100% y compilados ambos binarios **Windows** `dist/server/overture-server.exe` y **Linux amd64** `dist/server-linux/overture-server`. Historial de pruebas congelado por petición del usuario.)
+> Última actualización: 2026-12-13 (Corrección del flujo de **Borrar usuario vinculado** en Switch FW 20–23+: añadidos dominios FW 20–23 faltantes en `nro/config.json` y auto-migración en `nro/source/config.cpp` (`vermillion`, `ecs/ias/savanna/ec`, `scsi/olsc`), stubs en `stubs.go`, corrección de `dragons.go` (`404 license_archive_not_found` en `/elicense_archives/publish`, `elicenses:[]` en `publish_device_linked_elicenses`, y `200` vacío en `revoke`/`prune`), `baas.go` (`deviceAccounts` con `bs:did` real en `GET /1.0.0/users/{id}`, `/unlink` limpiando `links.nintendoAccount`, `DELETE device_accounts` y `/devices/me/delete`) y `accounts.go` (`prompt=none` `code id_token`); tests PASS 100%, recompilados `overture-nx.nro` + `overture-server.exe` + `dist/server-linux/overture-server`, y `server.log` truncado. Historial de pruebas congelado por petición del usuario.)
 
 ## Resumen de Fases (`plan.md`)
 

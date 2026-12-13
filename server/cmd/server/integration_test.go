@@ -903,3 +903,127 @@ func TestLoginAppletQRFlowAndSecurity(t *testing.T) {
 		t.Fatalf("expected expired page when authorizing expired QR")
 	}
 }
+
+func TestSwitchDeleteUserFlow(t *testing.T) {
+	cfg, store, cm, log := setupTestEnv(t)
+
+	u, err := store.CreateUser("deluser", "deluser@test.local", "DelNick", "secret123", "GT")
+	if err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+	swDevID := "15f1499ce4f69907"
+	if err := store.LinkDeviceToUser(swDevID, u.ID, u.BAASUserID); err != nil {
+		t.Fatalf("LinkDeviceToUser: %v", err)
+	}
+	_, _ = store.UpsertPresence(u.ID, "ONLINE", "", "", "{}", 0, "")
+
+	// 1. Accounts silent prompt=none authorize for NxShop (code id_token)
+	accH := auth.NewAccounts(cfg, store, cm, log)
+	nasAccess, _ := cm.SignJWT("https://accounts.nintendo.com/1.0.0/certificates", map[string]any{
+		"sub": u.NASID,
+		"iss": "https://accounts.nintendo.com",
+	})
+	silentForm := url.Values{
+		"response_type": {"code id_token"},
+		"prompt":        {"none"},
+		"client_id":     {"e56201e414c97a10"},
+		"redirect_uri":  {"nintendo://shop.nx.sys"},
+		"scope":         {"nxeshop"},
+		"state":         {" "},
+		"nonce":         {" "},
+	}
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "https://accounts.nintendo.com/connect/1.0.0/authorize", strings.NewReader(silentForm.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Authorization", "Bearer "+nasAccess)
+	accH.ServeHTTP(rec, req)
+	loc := rec.Header().Get("Location")
+	if rec.Code != http.StatusFound || !strings.HasPrefix(loc, "nintendo://shop.nx.sys#") || !strings.Contains(loc, "id_token=") || !strings.Contains(loc, "code=") || strings.Contains(loc, "access_token=") {
+		t.Fatalf("silent prompt=none code id_token redirect mismatch: code=%d loc=%q", rec.Code, loc)
+	}
+
+	// 2. Dragons FW 20-23 delete/elicense endpoints
+	dragonsH := auth.NewDragons(cm, log)
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "https://dragons.hac.lp1.dragons.nintendo.net/v2/elicense_archives/publish", strings.NewReader(`{"challenge":"a5751cb6137e5002","certificate":"AAAA"}`))
+	req.Header.Set("Content-Type", "application/json")
+	dragonsH.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "license_archive_not_found") {
+		t.Fatalf("dragons elicense_archives/publish expected 404 license_archive_not_found, got %d %s", rec.Code, rec.Body.String())
+	}
+
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "https://dragons.hac.lp1.dragons.nintendo.net/v2/rights/publish_device_linked_elicenses", nil)
+	dragonsH.ServeHTTP(rec, req)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"elicenses":[]`) {
+		t.Fatalf("dragons publish_device_linked_elicenses expected elicenses:[], got %d %s", rec.Code, rec.Body.String())
+	}
+
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "https://dragons.hac.lp1.dragons.nintendo.net/v2/elicenses/revoke_all", nil)
+	dragonsH.ServeHTTP(rec, req)
+	if rec.Code != 200 || rec.Body.Len() != 0 {
+		t.Fatalf("dragons elicenses/revoke_all expected 200 empty, got %d %q", rec.Code, rec.Body.String())
+	}
+
+	// 3. Vermillion (Virtual Game Cards) & OLSC stubs
+	stubH := stubs.New(log)
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodGet, "https://gw.hac.lp1.vermillion.srv.nintendo.net/v1/accounts/devices", nil)
+	stubH.ServeMiscStub(rec, req)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"devices":[]`) {
+		t.Fatalf("vermillion devices failed: %d %s", rec.Code, rec.Body.String())
+	}
+
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodDelete, "https://gw.hac.lp1.vermillion.srv.nintendo.net/v1/accounts/devices/636460446813fa05", nil)
+	stubH.ServeMiscStub(rec, req)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("vermillion DELETE device expected 204, got %d", rec.Code)
+	}
+
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodGet, "https://storage.lp1.scsi.srv.nintendo.net/api/nx/v2/save_data_archives", nil)
+	stubH.ServeMiscStub(rec, req)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"save_data_archives":[]`) {
+		t.Fatalf("olsc save_data_archives failed: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// 4. BAAS GET /1.0.0/users/{id} must include caller's bs:did in deviceAccounts
+	baasH := baas.New(cfg, store, cm, log)
+	baasTok, _ := cm.SignJWT("https://e0d67c509fb203858ebcb2fe3f88c2aa.baas.nintendo.com/1.0.0/internal_certificates", map[string]any{
+		"sub":    u.BAASUserID,
+		"bs:did": swDevID,
+	})
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodGet, "https://m-lp1.baas.nintendo.com/1.0.0/users/"+u.BAASUserID, nil)
+	req.Header.Set("Authorization", "Bearer "+baasTok)
+	baasH.ServeHTTP(rec, req)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), swDevID) {
+		t.Fatalf("BAAS GET user must include caller bs:did=%s in deviceAccounts, got %d %s", swDevID, rec.Code, rec.Body.String())
+	}
+
+	// 5. BAAS POST /1.0.0/users/{id}/unlink must clear links.nintendoAccount and set presence OFFLINE
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "https://m-lp1.baas.nintendo.com/1.0.0/users/"+u.BAASUserID+"/unlink", nil)
+	req.Header.Set("Authorization", "Bearer "+baasTok)
+	baasH.ServeHTTP(rec, req)
+	if rec.Code != 200 || strings.Contains(rec.Body.String(), `"nintendoAccount"`) {
+		t.Fatalf("BAAS /unlink must clear links.nintendoAccount, got %d %s", rec.Code, rec.Body.String())
+	}
+	if pr, _ := store.GetPresence(u.ID); pr != nil && pr.State != "OFFLINE" {
+		t.Fatalf("expected OFFLINE presence after /unlink, got %s", pr.State)
+	}
+
+	// 6. BAAS DELETE /1.0.0/users/{id}/device_accounts/{did} returns 204 and deletes device_account
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodDelete, "https://m-lp1.baas.nintendo.com/1.0.0/users/"+u.BAASUserID+"/device_accounts/"+swDevID, nil)
+	req.Header.Set("Authorization", "Bearer "+baasTok)
+	baasH.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("BAAS DELETE device_accounts expected 204, got %d %s", rec.Code, rec.Body.String())
+	}
+	if _, err := store.GetDeviceAccount(swDevID); err == nil {
+		t.Fatalf("expected device_account %s to be deleted from DB", swDevID)
+	}
+}

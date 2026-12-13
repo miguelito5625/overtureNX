@@ -74,19 +74,42 @@ func (h *DragonsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	case strings.Contains(path, "/elicenses/exercise"),
 		strings.Contains(path, "/elicenses/report"),
-		strings.Contains(path, "/elicenses/extend"):
+		strings.Contains(path, "/elicenses/extend"),
+		strings.Contains(path, "/elicenses/revoke"),
+		strings.Contains(path, "/elicenses/prune"),
+		strings.Contains(path, "/migration/revoke_device_linked_elicenses"),
+		strings.Contains(path, "/migration/migrate_device_linked_elicenses"),
+		strings.Contains(path, "/migration/migrate_to_terminated"),
+		strings.Contains(path, "/rights/lending/"),
+		strings.Contains(path, "/notification_token"):
+		h.log.Info("DRAGONS", "%s %s -> 200 OK (vacio)", r.Method, path)
 		w.WriteHeader(http.StatusOK)
 
 	case strings.Contains(path, "/rights/available_elicenses"):
-		writeJSON(w, http.StatusOK, map[string]any{"elicenses": []any{}})
+		writeJSON(w, http.StatusOK, map[string]any{"available_elicenses": []any{}})
 
 	case strings.Contains(path, "/rights/publish_device_linked_elicenses"),
-		strings.Contains(path, "/elicense_archives/publish"):
+		strings.Contains(path, "/rights/publish_elicenses"):
 		writeJSON(w, http.StatusOK, map[string]any{
-			"elicense_archives": []any{},
+			"elicenses": []any{},
+		})
+
+	case strings.Contains(path, "/elicense_archives/publish"):
+		// Per Nintendo Dragons protocol (Dragons-Servers): when no signed binary
+		// elicense_archive exists on the server for this console, return 404
+		// license_archive_not_found instead of an invalid 200 JSON schema.
+		h.log.Info("DRAGONS", "POST %s -> 404 license_archive_not_found (sin licencias digitales en servidor)", path)
+		writeJSON(w, http.StatusNotFound, map[string]any{
+			"type":   "https://problems.dragons.nintendo.net/errors/v1/404/license_archive_not_found",
+			"title":  "ELicense archive is not found",
+			"detail": "",
+			"number": http.StatusNotFound,
 		})
 
 	case strings.Contains(path, "/elicense_archives/") && strings.HasSuffix(path, "/report"):
+		w.WriteHeader(http.StatusOK)
+
+	case strings.Contains(path, "/signing_key_for_pruning_elicenses"):
 		writeJSON(w, http.StatusOK, map[string]any{})
 
 	case strings.Contains(path, "/elicenses/migration_state"):
